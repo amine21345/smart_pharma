@@ -7,17 +7,32 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { type AuthUser, CurrentUser } from '../auth/auth.guard.js';
-import { PharmacyAccessGuard, Roles } from '../pharmacies/pharmacy-access.guard.js';
-import { CreateSaleDto, ImportQuery, ListSalesQuery, SummaryQuery } from './sales.dto.js';
+import {
+  PharmacyAccessGuard,
+  type PharmacyRequest,
+  Roles,
+} from '../pharmacies/pharmacy-access.guard.js';
+import {
+  CreateReturnDto,
+  CreateSaleDto,
+  ImportQuery,
+  ListSalesQuery,
+  SummaryQuery,
+} from './sales.dto.js';
 import { SalesService } from './sales.service.js';
 
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
+const actor = (req: PharmacyRequest) => ({
+  userId: req.user.id,
+  role: req.pharmacyRole,
+});
 
 @Controller('pharmacies/:pharmacyId/sales')
 @UseGuards(PharmacyAccessGuard)
@@ -28,9 +43,20 @@ export class SalesController {
   create(
     @Param('pharmacyId') pharmacyId: string,
     @Body() dto: CreateSaleDto,
-    @CurrentUser() user: AuthUser,
+    @Req() req: PharmacyRequest,
   ) {
-    return this.sales.create(pharmacyId, user.id, dto.items);
+    return this.sales.create(pharmacyId, actor(req), dto);
+  }
+
+  /** Partial return of chosen lines; any member can take one (the cashier at the counter). */
+  @Post(':saleId/returns')
+  createReturn(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('saleId', ParseUUIDPipe) saleId: string,
+    @Body() dto: CreateReturnDto,
+    @Req() req: PharmacyRequest,
+  ) {
+    return this.sales.createReturn(pharmacyId, saleId, actor(req), dto);
   }
 
   @Get()
@@ -46,14 +72,21 @@ export class SalesController {
   /** multipart/form-data, field `file`. History affects forecasts: owner/pharmacist only. */
   @Post('import')
   @Roles('owner', 'pharmacist')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_CSV_BYTES } }))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_CSV_BYTES } }),
+  )
   import(
     @Param('pharmacyId') pharmacyId: string,
     @Query() q: ImportQuery,
     @UploadedFile() file: { buffer: Buffer } | undefined,
   ) {
-    if (!file) throw new BadRequestException('Upload the CSV as multipart field "file"');
-    return this.sales.import(pharmacyId, file.buffer.toString('utf8'), q.dryRun);
+    if (!file)
+      throw new BadRequestException('Upload the CSV as multipart field "file"');
+    return this.sales.import(
+      pharmacyId,
+      file.buffer.toString('utf8'),
+      q.dryRun,
+    );
   }
 
   @Post(':saleId/void')
@@ -64,5 +97,14 @@ export class SalesController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.sales.void(pharmacyId, saleId, user.id);
+  }
+
+  // Last: ':saleId' would otherwise capture 'summary'.
+  @Get(':saleId')
+  get(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('saleId', ParseUUIDPipe) saleId: string,
+  ) {
+    return this.sales.get(pharmacyId, saleId);
   }
 }

@@ -71,6 +71,20 @@
       "when": 1793272583354,
       "tag": "0009_fk_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793309619787,
+      "tag": "0010_pricing_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793310688729,
+      "tag": "0011_point_of_sale",
+      "breakpoints": true
     }
   ]
 }

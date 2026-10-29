@@ -7,6 +7,20 @@ export type Pharmacy = typeof pharmacies.$inferSelect;
 export type NewPharmacy = typeof pharmacies.$inferInsert;
 export type NewMember = typeof pharmacyMembers.$inferInsert;
 export type Role = NewMember['role'];
+export type PharmacyChanges = Partial<
+  Pick<
+    NewPharmacy,
+    | 'name'
+    | 'address'
+    | 'expiryWarningDays'
+    | 'currency'
+    | 'timezone'
+    | 'taxId'
+    | 'receiptFooter'
+    | 'paymentMethods'
+    | 'maxStaffDiscountPercent'
+  >
+>;
 
 @Injectable()
 export class PharmaciesRepository {
@@ -23,10 +37,14 @@ export class PharmaciesRepository {
 
   async update(
     id: string,
-    data: Partial<Pick<NewPharmacy, 'name' | 'address' | 'expiryWarningDays'>>,
+    data: PharmacyChanges,
     tx: Executor = this.db,
   ): Promise<Pharmacy | undefined> {
-    const [pharmacy] = await tx.update(pharmacies).set(data).where(eq(pharmacies.id, id)).returning();
+    const [pharmacy] = await tx
+      .update(pharmacies)
+      .set(data)
+      .where(eq(pharmacies.id, id))
+      .returning();
     return pharmacy;
   }
 
@@ -36,7 +54,10 @@ export class PharmaciesRepository {
 
   findMembership(pharmacyId: string, userId: string, tx: Executor = this.db) {
     return tx.query.pharmacyMembers.findFirst({
-      where: and(eq(pharmacyMembers.pharmacyId, pharmacyId), eq(pharmacyMembers.userId, userId)),
+      where: and(
+        eq(pharmacyMembers.pharmacyId, pharmacyId),
+        eq(pharmacyMembers.userId, userId),
+      ),
     });
   }
 

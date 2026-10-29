@@ -1,17 +1,21 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
 
 // Plain SQL aggregates (plans/phase-05): no extra tables, no caching.
-// Days are UTC: current_date is the DB's date and the Postgres container runs in UTC.
-// "Stock" = batches still usable (expiry_date >= current_date), same rule as batchIsUsable.
+// Days are the pharmacy's own (pharmacies.timezone), via the SQL functions from migration 0010.
+// "Stock" = batches still usable (expiry_date >= today), same rule as batchIsUsable.
 
 const n = (v: unknown) => Number(v ?? 0);
+const today = (p: string) => sql`pharmacy_today(${p})`;
+/** Start of the day `daysAgo` days before today, as an instant (for timestamptz columns). */
+const dayStart = (p: string, daysAgo: number | SQL = 0) =>
+  sql`pharmacy_day_start(${p}, pharmacy_today(${p}) - (${daysAgo})::int)`;
 
 /** Per non-deleted medicine: usable stock. Used by stats and alerts. */
 const medicineStock = (pharmacyId: string) => sql`
   select m.id, m.name, m.min_stock,
-         coalesce(sum(b.quantity) filter (where b.expiry_date >= current_date), 0) as stock
+         coalesce(sum(b.quantity) filter (where b.expiry_date >= ${today(pharmacyId)}), 0) as stock
   from medicines m
   left join batches b on b.medicine_id = m.id
   where m.pharmacy_id = ${pharmacyId} and m.deleted_at is null
@@ -29,23 +33,26 @@ export class DashboardRepository {
         from batches b join medicines m on m.id = b.medicine_id
         where m.pharmacy_id = ${pharmacyId} and m.deleted_at is null and b.quantity > 0),
       sal as (
-        select s.sold_at, (select sum(i.quantity) from sale_items i where i.sale_id = s.id) as units
+        select s.sold_at, (select sum(i.quantity) from sale_items i where i.sale_id = s.id) as units,
+               (select sum(coalesce(i.gross - coalesce(i.discount, 0), i.quantity * i.unit_price)) from sale_items i where i.sale_id = s.id) as revenue
         from sales s
-        where s.pharmacy_id = ${pharmacyId} and s.voided_at is null and s.sold_at >= current_date - 6)
+        where s.pharmacy_id = ${pharmacyId} and s.voided_at is null and s.sold_at >= ${dayStart(pharmacyId, 6)})
       select
         (select count(*) from med) as medicines,
         (select round(coalesce(sum(stock), 0), 2) from med) as units_in_stock,
         (select count(*) from med where stock > 0 and stock < min_stock) as low_stock,
         (select count(*) from med where stock = 0) as out_of_stock,
-        (select count(*) from bat where expiry_date between current_date and current_date + ${warningDays}::int) as expiring_soon,
-        (select count(*) from bat where expiry_date < current_date) as expired,
-        (select count(*) from sal where sold_at >= current_date) as sales_today,
-        (select round(coalesce(sum(units), 0), 2) from sal where sold_at >= current_date) as units_today,
+        (select count(*) from bat where expiry_date between ${today(pharmacyId)} and ${today(pharmacyId)} + ${warningDays}::int) as expiring_soon,
+        (select count(*) from bat where expiry_date < ${today(pharmacyId)}) as expired,
+        (select count(*) from sal where sold_at >= ${dayStart(pharmacyId)}) as sales_today,
+        (select round(coalesce(sum(units), 0), 2) from sal where sold_at >= ${dayStart(pharmacyId)}) as units_today,
+        (select round(coalesce(sum(revenue), 0), 3) from sal where sold_at >= ${dayStart(pharmacyId)}) as revenue_today,
         (select count(*) from sal) as sales_7,
         (select round(coalesce(sum(units), 0), 2) from sal) as units_7,
+        (select round(coalesce(sum(revenue), 0), 3) from sal) as revenue_7,
         (select round(coalesce(sum(quantity * unit_cost), 0), 2) from bat
-          where expiry_date >= current_date and unit_cost is not null) as inventory_value,
-        (select count(*) from bat where expiry_date >= current_date and unit_cost is null) as batches_without_cost`);
+          where expiry_date >= ${today(pharmacyId)} and unit_cost is not null) as inventory_value,
+        (select count(*) from bat where expiry_date >= ${today(pharmacyId)} and unit_cost is null) as batches_without_cost`);
     const r = rows[0];
     return {
       medicines: n(r.medicines),
@@ -54,9 +61,20 @@ export class DashboardRepository {
       outOfStock: n(r.out_of_stock),
       expiringSoon: n(r.expiring_soon),
       expired: n(r.expired),
-      salesToday: { sales: n(r.sales_today), units: n(r.units_today) },
-      salesLast7Days: { sales: n(r.sales_7), units: n(r.units_7) },
-      inventoryValue: { value: n(r.inventory_value), batchesWithoutCost: n(r.batches_without_cost) },
+      salesToday: {
+        sales: n(r.sales_today),
+        units: n(r.units_today),
+        revenue: n(r.revenue_today),
+      },
+      salesLast7Days: {
+        sales: n(r.sales_7),
+        units: n(r.units_7),
+        revenue: n(r.revenue_7),
+      },
+      inventoryValue: {
+        value: n(r.inventory_value),
+        batchesWithoutCost: n(r.batches_without_cost),
+      },
     };
   }
 
@@ -74,32 +92,45 @@ export class DashboardRepository {
   }
 
   /** Window = today + the (days - 1) previous days. Deleted medicines left out. */
-  async topSellers(pharmacyId: string, days: number, limit: number, tx: Executor = this.db) {
+  async topSellers(
+    pharmacyId: string,
+    days: number,
+    limit: number,
+    tx: Executor = this.db,
+  ) {
     const { rows } = await tx.execute(sql`
       select m.id, m.name, round(sum(i.quantity), 2) as units
       from sale_items i
       join sales s on s.id = i.sale_id
       join medicines m on m.id = i.medicine_id
       where s.pharmacy_id = ${pharmacyId} and s.voided_at is null and m.deleted_at is null
-        and s.sold_at >= current_date - (${days}::int - 1)
+        and s.sold_at >= ${dayStart(pharmacyId, sql`${days}::int - 1`)}
       group by m.id, m.name
       order by units desc, m.name
       limit ${limit}`);
-    return rows.map((r) => ({ medicineId: r.id as string, name: r.name as string, units: n(r.units) }));
+    return rows.map((r) => ({
+      medicineId: r.id as string,
+      name: r.name as string,
+      units: n(r.units),
+    }));
   }
 
   /** Daily stock in (Σ positive movements) / out (Σ |negative|); days without movements omitted. */
   async movements(pharmacyId: string, days: number, tx: Executor = this.db) {
     const { rows } = await tx.execute(sql`
-      select to_char(mv.created_at at time zone 'UTC', 'YYYY-MM-DD') as date,
+      select to_char(mv.created_at at time zone (select timezone from pharmacies where id = ${pharmacyId}), 'YYYY-MM-DD') as date,
              round(coalesce(sum(mv.quantity) filter (where mv.quantity > 0), 0), 2) as in_units,
              round(coalesce(sum(-mv.quantity) filter (where mv.quantity < 0), 0), 2) as out_units
       from stock_movements mv
       join batches b on b.id = mv.batch_id
       join medicines m on m.id = b.medicine_id
-      where m.pharmacy_id = ${pharmacyId} and mv.created_at >= current_date - (${days}::int - 1)
+      where m.pharmacy_id = ${pharmacyId} and mv.created_at >= ${dayStart(pharmacyId, sql`${days}::int - 1`)}
       group by 1
       order by 1`);
-    return rows.map((r) => ({ date: r.date as string, in: n(r.in_units), out: n(r.out_units) }));
+    return rows.map((r) => ({
+      date: r.date as string,
+      in: n(r.in_units),
+      out: n(r.out_units),
+    }));
   }
 }

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   date,
   index,
@@ -11,17 +12,33 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
 // Column names are snake_cased automatically (casing: 'snake_case' in drizzle.config.ts and db.module.ts).
 const id = () => uuid().primaryKey().defaultRandom();
-const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
+const createdAt = () =>
+  timestamp({ withTimezone: true }).notNull().defaultNow();
 // Fractional so partial packs (e.g. one strip) and the Kaggle history (3.67 units/day) fit.
 const quantity = () => numeric({ precision: 10, scale: 2, mode: 'number' });
+// Money has 3 decimals: TND counts millimes. Prices include tax (shelf prices).
+const money = () => numeric({ precision: 12, scale: 3, mode: 'number' });
+const taxRate = () => numeric({ precision: 5, scale: 2, mode: 'number' }); // percent, e.g. 7.00
 
-export const memberRole = pgEnum('member_role', ['owner', 'pharmacist', 'staff']);
-export const movementType = pgEnum('movement_type', ['receive', 'sale', 'adjust', 'return', 'expire']);
+export const sellBy = pgEnum('sell_by', ['unit', 'pack']);
+export const memberRole = pgEnum('member_role', [
+  'owner',
+  'pharmacist',
+  'staff',
+]);
+export const movementType = pgEnum('movement_type', [
+  'receive',
+  'sale',
+  'adjust',
+  'return',
+  'expire',
+]);
 // 'import' = historical sales from CSV: kept for forecasting, never touches batch stock.
 export const saleSource = pgEnum('sale_source', ['app', 'import']);
 
@@ -40,16 +57,48 @@ export const pharmacies = pgTable(
     name: text().notNull(),
     address: text(),
     expiryWarningDays: integer().notNull().default(60), // "expiring soon" = expires within this many days
+    currency: text().notNull().default('TND'), // ISO 4217
+    timezone: text().notNull().default('UTC'), // IANA; "today" and day buckets use the pharmacy's day
+    taxId: text(), // printed on receipts with name + address
+    receiptFooter: text(),
+    paymentMethods: text()
+      .array()
+      .notNull()
+      .default(sql`'{cash,card,other}'`), // 'cash' is the till's cash
+    maxStaffDiscountPercent: numeric({ precision: 5, scale: 2, mode: 'number' })
+      .notNull()
+      .default(10), // above it: owner/pharmacist only
+    lastReceiptNumber: integer().notNull().default(0), // receipt counter: incremented (row-locked) inside each sale's transaction, so no gaps
     createdAt: createdAt(),
   },
-  (t) => [check('pharmacies_expiry_warning_days_range', sql`${t.expiryWarningDays} between 1 and 365`)],
+  (t) => [
+    check(
+      'pharmacies_expiry_warning_days_range',
+      sql`${t.expiryWarningDays} between 1 and 365`,
+    ),
+    check('pharmacies_currency_iso', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check(
+      'pharmacies_max_staff_discount_range',
+      sql`${t.maxStaffDiscountPercent} between 0 and 100`,
+    ),
+  ],
 );
+
+/** The pharmacy's current date and day start (SQL functions from migration 0010). */
+export const pharmacyToday = (pharmacyId: unknown) =>
+  sql`pharmacy_today(${pharmacyId})`;
+export const pharmacyDayStart = (pharmacyId: unknown, day: unknown) =>
+  sql`pharmacy_day_start(${pharmacyId}, (${day})::date)`;
 
 export const pharmacyMembers = pgTable(
   'pharmacy_members',
   {
-    pharmacyId: uuid().notNull().references(() => pharmacies.id, { onDelete: 'cascade' }),
-    userId: uuid().notNull().references(() => users.id, { onDelete: 'cascade' }),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     role: memberRole().notNull(),
     createdAt: createdAt(),
   },
@@ -60,7 +109,9 @@ export const medicines = pgTable(
   'medicines',
   {
     id: id(),
-    pharmacyId: uuid().notNull().references(() => pharmacies.id, { onDelete: 'cascade' }),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
     name: text().notNull(),
     genericName: text(),
     atcCode: text(), // WHO ATC code, e.g. N02BE; links to the Kaggle categories
@@ -70,12 +121,28 @@ export const medicines = pgTable(
     leadTimeDays: integer().notNull().default(7), // days from ordering to receiving, for replenishment
     safetyStock: quantity(), // null = auto (0.5 × 7-day forecast)
     reorderDismissedAt: timestamp({ withTimezone: true }), // suggestion hidden until a newer forecast
+    // Stock and sale quantities are always in units; sellingPrice is per pack (unit price = price / packSize).
+    sellingPrice: money(), // null = not priced yet: cannot be sold
+    taxRate: taxRate().notNull().default(0),
+    gtin: text(), // barcode
+    prescriptionRequired: boolean().notNull().default(false),
+    packSize: integer().notNull().default(1),
+    sellBy: sellBy().notNull().default('unit'),
     createdAt: createdAt(),
     deletedAt: timestamp({ withTimezone: true }), // soft delete: medicines with stock/sales history are hidden, not removed
   },
   (t) => [
     index().on(t.pharmacyId, t.name),
-    check('medicines_lead_time_days_range', sql`${t.leadTimeDays} between 1 and 90`),
+    uniqueIndex('medicines_pharmacy_gtin')
+      .on(t.pharmacyId, t.gtin)
+      .where(sql`${t.deletedAt} is null`),
+    check('medicines_selling_price_non_negative', sql`${t.sellingPrice} >= 0`),
+    check('medicines_tax_rate_range', sql`${t.taxRate} between 0 and 100`),
+    check('medicines_pack_size_positive', sql`${t.packSize} >= 1`),
+    check(
+      'medicines_lead_time_days_range',
+      sql`${t.leadTimeDays} between 1 and 90`,
+    ),
     check('medicines_safety_stock_non_negative', sql`${t.safetyStock} >= 0`),
   ],
 );
@@ -85,7 +152,9 @@ export const batches = pgTable(
   'batches',
   {
     id: id(),
-    medicineId: uuid().notNull().references(() => medicines.id, { onDelete: 'cascade' }),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
     batchNumber: text().notNull(),
     expiryDate: date({ mode: 'string' }).notNull(),
     quantity: quantity().notNull().default(0),
@@ -99,33 +168,56 @@ export const batches = pgTable(
   ],
 );
 
-/** A batch is usable (sellable, counted as stock) until the end of its expiry day. */
-export const batchIsUsable = sql`${batches.expiryDate} >= current_date`;
+/** A batch is usable (sellable, counted as stock) until the end of its expiry day, in the pharmacy's timezone. */
+export const batchIsUsable = sql`${batches.expiryDate} >= medicine_today(${batches.medicineId})`;
 
 export const sales = pgTable(
   'sales',
   {
     id: id(),
-    pharmacyId: uuid().notNull().references(() => pharmacies.id, { onDelete: 'cascade' }),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
     userId: uuid().references(() => users.id, { onDelete: 'set null' }), // null for CSV-imported history
     soldAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     source: saleSource().notNull().default('app'),
     voidedAt: timestamp({ withTimezone: true }), // sales are never deleted; a void puts the stock back
+    total: money(), // what the customer paid, tax included; null for imported history
+    taxTotal: money(),
+    discount: money(), // all discounts on the sale (line + total), already taken out of `total`
+    receiptNumber: integer(), // sequential per pharmacy; null for imported history
+    prescriptionRef: text(), // only the reference, never medical details
+    cashSessionId: uuid().references(() => cashSessions.id, {
+      onDelete: 'set null',
+    }), // POS sales: the cashier's open till
     createdAt: createdAt(),
   },
-  (t) => [index().on(t.pharmacyId, t.soldAt)],
+  (t) => [
+    index().on(t.pharmacyId, t.soldAt),
+    unique().on(t.pharmacyId, t.receiptNumber),
+    index().on(t.cashSessionId),
+  ],
 );
 
 export const saleItems = pgTable(
   'sale_items',
   {
     id: id(),
-    saleId: uuid().notNull().references(() => sales.id, { onDelete: 'cascade' }),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
     // cascade only fires when a whole pharmacy is deleted: medicines with sales are soft-deleted
-    medicineId: uuid().notNull().references(() => medicines.id, { onDelete: 'cascade' }),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
     batchId: uuid().references(() => batches.id, { onDelete: 'cascade' }), // null for CSV-imported history (no batch known)
     quantity: quantity().notNull(),
-    unitPrice: numeric({ precision: 10, scale: 2 }),
+    // Snapshot at sale time, per unit (pack price / pack size), tax included: later price changes never rewrite history.
+    unitPrice: numeric({ precision: 12, scale: 4, mode: 'number' }),
+    taxRate: taxRate(),
+    // Gross = quantity × unitPrice; discount = its share of line + sale discounts. Paid = gross - discount (refunds use it).
+    gross: money(),
+    discount: money(),
   },
   // sale_id / batch_id indexes: cascades and "items of this sale" would otherwise scan the whole table
   (t) => [
@@ -136,6 +228,110 @@ export const saleItems = pgTable(
   ],
 );
 
+export const priceChanges = pgTable(
+  'price_changes',
+  {
+    id: id(),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
+    oldPrice: money(),
+    newPrice: money(),
+    oldTaxRate: taxRate(),
+    newTaxRate: taxRate(),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    changedAt: createdAt(),
+  },
+  (t) => [index().on(t.medicineId, t.changedAt)],
+);
+
+// A cashier's till: every POS sale and cash refund belongs to the open session of its user.
+export const cashSessions = pgTable(
+  'cash_sessions',
+  {
+    id: id(),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    openingFloat: money().notNull(),
+    openedAt: createdAt(),
+    closedAt: timestamp({ withTimezone: true }), // closed sessions can't change
+    expectedCash: money(), // float + cash taken - cash refunded, frozen at close
+    countedCash: money(),
+    note: text(),
+  },
+  (t) => [
+    uniqueIndex('cash_sessions_one_open_per_user')
+      .on(t.pharmacyId, t.userId)
+      .where(sql`${t.closedAt} is null`),
+    index().on(t.pharmacyId, t.openedAt),
+    check(
+      'cash_sessions_opening_float_non_negative',
+      sql`${t.openingFloat} >= 0`,
+    ),
+  ],
+);
+
+// What the customer paid with. A POS sale is complete only when its payments add up to its total.
+export const payments = pgTable(
+  'payments',
+  {
+    id: id(),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    method: text().notNull(), // one of pharmacies.payment_methods at the time of sale
+    amount: money().notNull(), // applied amount: cash given minus change
+  },
+  (t) => [
+    index().on(t.saleId),
+    check('payments_amount_positive', sql`${t.amount} > 0`),
+  ],
+);
+
+// Partial returns of an app sale. Restocked units go back to their batch with a `return` movement;
+// unsellable ones (opened, damaged) never re-enter stock.
+export const saleReturns = pgTable(
+  'sale_returns',
+  {
+    id: id(),
+    saleId: uuid()
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    cashSessionId: uuid().references(() => cashSessions.id, {
+      onDelete: 'set null',
+    }),
+    reason: text().notNull(),
+    refundMethod: text().notNull(),
+    refundAmount: money().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.saleId), index().on(t.cashSessionId)],
+);
+
+export const saleReturnItems = pgTable(
+  'sale_return_items',
+  {
+    id: id(),
+    returnId: uuid()
+      .notNull()
+      .references(() => saleReturns.id, { onDelete: 'cascade' }),
+    saleItemId: uuid()
+      .notNull()
+      .references(() => saleItems.id, { onDelete: 'cascade' }),
+    quantity: quantity().notNull(),
+    restock: boolean().notNull(),
+    amount: money().notNull(), // refunded for this line
+  },
+  (t) => [
+    index().on(t.returnId),
+    index().on(t.saleItemId),
+    check('sale_return_items_quantity_positive', sql`${t.quantity} > 0`),
+  ],
+);
+
 export const forecastMethod = pgEnum('forecast_method', ['model', 'baseline']);
 
 // One generate = one row per horizon, all with the same generatedAt. "Latest" = max(generatedAt).
@@ -143,9 +339,15 @@ export const forecasts = pgTable(
   'forecasts',
   {
     id: id(),
-    medicineId: uuid().notNull().references(() => medicines.id, { onDelete: 'cascade' }),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
     horizonDays: integer().notNull(),
-    predictedUnits: numeric({ precision: 10, scale: 2, mode: 'number' }).notNull(),
+    predictedUnits: numeric({
+      precision: 10,
+      scale: 2,
+      mode: 'number',
+    }).notNull(),
     method: forecastMethod().notNull(),
     modelVersion: text(), // null when the ml-service used its baseline
     historyEndDate: date({ mode: 'string' }).notNull(), // last day of sales sent; forecast covers the days after
@@ -158,7 +360,9 @@ export const suppliers = pgTable(
   'suppliers',
   {
     id: id(),
-    pharmacyId: uuid().notNull().references(() => pharmacies.id, { onDelete: 'cascade' }),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
     name: text().notNull(),
     phone: text(),
     email: text(),
@@ -167,14 +371,20 @@ export const suppliers = pgTable(
   (t) => [unique().on(t.pharmacyId, t.name)],
 );
 
-export const purchaseOrderStatus = pgEnum('purchase_order_status', ['draft', 'sent', 'received']);
+export const purchaseOrderStatus = pgEnum('purchase_order_status', [
+  'draft',
+  'sent',
+  'received',
+]);
 
 // Created only from accepted replenishment suggestions; nothing is ordered automatically.
 export const purchaseOrders = pgTable(
   'purchase_orders',
   {
     id: id(),
-    pharmacyId: uuid().notNull().references(() => pharmacies.id, { onDelete: 'cascade' }),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
     supplierId: uuid().references(() => suppliers.id), // no action, not restrict: checked at statement end, so deleting a pharmacy cascades cleanly
     status: purchaseOrderStatus().notNull().default('draft'),
     note: text(),
@@ -190,8 +400,12 @@ export const purchaseOrderItems = pgTable(
   'purchase_order_items',
   {
     id: id(),
-    purchaseOrderId: uuid().notNull().references(() => purchaseOrders.id, { onDelete: 'cascade' }),
-    medicineId: uuid().notNull().references(() => medicines.id, { onDelete: 'cascade' }),
+    purchaseOrderId: uuid()
+      .notNull()
+      .references(() => purchaseOrders.id, { onDelete: 'cascade' }),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
     quantity: quantity().notNull(),
     unitCost: numeric({ precision: 10, scale: 2, mode: 'number' }),
     receivedQuantity: quantity(), // set on receive; may differ from quantity
@@ -209,7 +423,9 @@ export const stockMovements = pgTable(
   'stock_movements',
   {
     id: id(),
-    batchId: uuid().notNull().references(() => batches.id, { onDelete: 'cascade' }),
+    batchId: uuid()
+      .notNull()
+      .references(() => batches.id, { onDelete: 'cascade' }),
     type: movementType().notNull(),
     quantity: quantity().notNull(), // signed: + into stock, - out of stock
     saleId: uuid().references(() => sales.id, { onDelete: 'set null' }),

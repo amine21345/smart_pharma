@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Transactions, type Tx } from '../db/db.module.js';
+import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import {
   InventoryRepository,
   type Batch,
@@ -41,7 +42,9 @@ export function fefo(
   candidates: Pick<Batch, 'id' | 'quantity' | 'expiryDate'>[],
   qty: number,
 ): Allocation[] | null {
-  const sorted = [...candidates].sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+  const sorted = [...candidates].sort((a, b) =>
+    a.expiryDate.localeCompare(b.expiryDate),
+  );
   const picks: Allocation[] = [];
   let left = round2(qty);
   for (const b of sorted) {
@@ -59,6 +62,7 @@ export class InventoryService {
   constructor(
     private readonly inventory: InventoryRepository,
     private readonly transactions: Transactions,
+    private readonly pharmacies: PharmaciesService,
   ) {}
 
   /**
@@ -69,16 +73,28 @@ export class InventoryService {
     const quantity = round2(input.quantity);
     const sign = SIGN[input.type];
     if (quantity === 0 || (sign !== 0 && Math.sign(quantity) !== sign)) {
-      throw new BadRequestException(`Invalid quantity ${quantity} for a ${input.type} movement`);
+      throw new BadRequestException(
+        `Invalid quantity ${quantity} for a ${input.type} movement`,
+      );
     }
     return this.transactions.run(async (t) => {
-      const batch = await this.inventory.lockBatch(input.pharmacyId, input.batchId, t);
+      const batch = await this.inventory.lockBatch(
+        input.pharmacyId,
+        input.batchId,
+        t,
+      );
       if (!batch) throw new NotFoundException('Batch not found');
       const newQuantity = round2(batch.quantity + quantity);
       if (newQuantity < 0) {
-        throw new ConflictException(`Only ${batch.quantity} in stock for batch ${batch.batchNumber}`);
+        throw new ConflictException(
+          `Only ${batch.quantity} in stock for batch ${batch.batchNumber}`,
+        );
       }
-      const updated = await this.inventory.setQuantity(batch.id, newQuantity, t);
+      const updated = await this.inventory.setQuantity(
+        batch.id,
+        newQuantity,
+        t,
+      );
       const { note, ...movement } = await this.inventory.insertMovement(
         {
           batchId: batch.id,
@@ -98,11 +114,17 @@ export class InventoryService {
   async receive(
     pharmacyId: string,
     medicineId: string,
-    data: { batchNumber: string; expiryDate: string; quantity: number; unitCost?: number; reason?: string },
+    data: {
+      batchNumber: string;
+      expiryDate: string;
+      quantity: number;
+      unitCost?: number;
+      reason?: string;
+    },
     userId: string,
     outer?: Tx,
   ) {
-    if (data.expiryDate < new Date().toISOString().slice(0, 10)) {
+    if (data.expiryDate < (await this.pharmacies.today(pharmacyId))) {
       throw new BadRequestException('Cannot receive an already-expired batch');
     }
     return this.transactions.run(async (tx) => {
@@ -118,7 +140,12 @@ export class InventoryService {
             unitCost: data.unitCost?.toString(),
           },
           tx,
-        )) ?? (await this.inventory.findBatchByNumber(medicineId, data.batchNumber, tx));
+        )) ??
+        (await this.inventory.findBatchByNumber(
+          medicineId,
+          data.batchNumber,
+          tx,
+        ));
       if (!batch) throw new ConflictException('Batch could not be created');
       if (batch.expiryDate !== data.expiryDate) {
         throw new ConflictException(
@@ -126,31 +153,81 @@ export class InventoryService {
         );
       }
       return this.move(
-        { pharmacyId, batchId: batch.id, type: 'receive', quantity: data.quantity, reason: data.reason, userId },
+        {
+          pharmacyId,
+          batchId: batch.id,
+          type: 'receive',
+          quantity: data.quantity,
+          reason: data.reason,
+          userId,
+        },
         tx,
       );
     }, outer);
   }
 
   /** Breakage or a stock count: signed delta, reason required (enforced by the DTO). */
-  adjust(pharmacyId: string, batchId: string, quantity: number, reason: string, userId: string) {
-    return this.move({ pharmacyId, batchId, type: 'adjust', quantity, reason, userId });
+  adjust(
+    pharmacyId: string,
+    batchId: string,
+    quantity: number,
+    reason: string,
+    userId: string,
+  ) {
+    return this.move({
+      pharmacyId,
+      batchId,
+      type: 'adjust',
+      quantity,
+      reason,
+      userId,
+    });
   }
 
-  returnToSupplier(pharmacyId: string, batchId: string, quantity: number, reason: string | undefined, userId: string) {
-    return this.move({ pharmacyId, batchId, type: 'return', quantity: -quantity, reason, userId });
+  returnToSupplier(
+    pharmacyId: string,
+    batchId: string,
+    quantity: number,
+    reason: string | undefined,
+    userId: string,
+  ) {
+    return this.move({
+      pharmacyId,
+      batchId,
+      type: 'return',
+      quantity: -quantity,
+      reason,
+      userId,
+    });
   }
 
   /** Which batches to take `qty` from (FEFO). Locks them; call inside the sale's transaction. */
-  allocate(pharmacyId: string, medicineId: string, qty: number, tx?: Tx): Promise<Allocation[]> {
+  allocate(
+    pharmacyId: string,
+    medicineId: string,
+    qty: number,
+    tx?: Tx,
+  ): Promise<Allocation[]> {
     return this.transactions.run(async (t) => {
-      const medicine = await this.inventory.findMedicine(pharmacyId, medicineId, t);
+      const medicine = await this.inventory.findMedicine(
+        pharmacyId,
+        medicineId,
+        t,
+      );
       if (!medicine) throw new NotFoundException('Medicine not found');
-      const candidates = await this.inventory.lockUsableBatches(pharmacyId, medicineId, t);
+      const candidates = await this.inventory.lockUsableBatches(
+        pharmacyId,
+        medicineId,
+        t,
+      );
       const picks = fefo(candidates, qty);
       if (!picks) {
-        const available = round2(candidates.reduce((s, b) => s + b.quantity, 0));
-        throw new ConflictException(`Only ${available} of ${medicine.name} in stock`);
+        const available = round2(
+          candidates.reduce((s, b) => s + b.quantity, 0),
+        );
+        throw new ConflictException(
+          `Only ${available} of ${medicine.name} in stock`,
+        );
       }
       return picks;
     }, tx);

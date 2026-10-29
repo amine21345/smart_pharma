@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ForecastingService } from '../forecasting/forecasting.service.js';
 import { PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
 import { ReplenishmentRepository } from './replenishment.repository.js';
+import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 
 const DAY = 86_400_000;
 const STOCKOUT_HORIZON = 30;
@@ -10,18 +11,25 @@ const EPS = 0.005; // below half a hundredth (numeric(10,2)) counts as nothing l
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 
 /** Cumulative forecast units (7/14/30-day horizons). */
 export type Demand = { units7: number; units14: number; units30: number };
-export type StockBatch = { id: string; batchNumber: string; expiryDate: string; quantity: number };
+export type StockBatch = {
+  id: string;
+  batchNumber: string;
+  expiryDate: string;
+  quantity: number;
+};
 
 /** Forecast units over the first `days` days: linear between the horizons, units30 × days/30 beyond. */
 export function cumulativeDemand(f: Demand, days: number): number {
   if (days <= 0) return 0;
   if (days <= 7) return (f.units7 * days) / 7;
   if (days <= 14) return f.units7 + ((f.units14 - f.units7) * (days - 7)) / 7;
-  if (days <= 30) return f.units14 + ((f.units30 - f.units14) * (days - 14)) / 16;
+  if (days <= 30)
+    return f.units14 + ((f.units30 - f.units14) * (days - 14)) / 16;
   return (f.units30 * days) / 30;
 }
 
@@ -33,16 +41,23 @@ export function suggest(i: {
   usableStock: number;
   onOrder: number;
 }) {
-  const leadDemand = i.forecast ? cumulativeDemand(i.forecast, i.leadTimeDays) : 0;
-  const safetyStock = i.safetyOverride ?? (i.forecast ? 0.5 * i.forecast.units7 : 0);
+  const leadDemand = i.forecast
+    ? cumulativeDemand(i.forecast, i.leadTimeDays)
+    : 0;
+  const safetyStock =
+    i.safetyOverride ?? (i.forecast ? 0.5 * i.forecast.units7 : 0);
   const targetStock = leadDemand + safetyStock;
   return {
     leadDemand: round2(leadDemand),
     safetyStock: round2(safetyStock),
-    safetyStockSource: i.safetyOverride === null ? ('auto' as const) : ('override' as const),
+    safetyStockSource:
+      i.safetyOverride === null ? ('auto' as const) : ('override' as const),
     targetStock: round2(targetStock),
     // round2 first so float noise (10.000000001) doesn't order an extra unit
-    suggestedQuantity: Math.max(0, Math.ceil(round2(targetStock - i.usableStock - i.onOrder))),
+    suggestedQuantity: Math.max(
+      0,
+      Math.ceil(round2(targetStock - i.usableStock - i.onOrder)),
+    ),
   };
 }
 
@@ -54,15 +69,25 @@ export function suggest(i: {
  */
 export function simulate(batches: StockBatch[], f: Demand, today: string) {
   const stock = batches
-    .map((b) => ({ ...b, left: b.quantity, lastDay: daysBetween(today, b.expiryDate) + 1 }))
+    .map((b) => ({
+      ...b,
+      left: b.quantity,
+      lastDay: daysBetween(today, b.expiryDate) + 1,
+    }))
     .filter((b) => b.left > 0 && b.lastDay >= 1)
     .sort((a, b) => a.lastDay - b.lastDay);
-  const horizon = Math.min(MAX_SIMULATED_DAYS, Math.max(STOCKOUT_HORIZON, ...stock.map((b) => b.lastDay)));
+  const horizon = Math.min(
+    MAX_SIMULATED_DAYS,
+    Math.max(STOCKOUT_HORIZON, ...stock.map((b) => b.lastDay)),
+  );
   let stockout: { date: string; days: number } | null = null;
   const expiryRisk: (StockBatch & { unitsAtRisk: number })[] = [];
 
   for (let day = 1; day <= horizon; day++) {
-    let need = Math.max(0, cumulativeDemand(f, day) - cumulativeDemand(f, day - 1));
+    let need = Math.max(
+      0,
+      cumulativeDemand(f, day) - cumulativeDemand(f, day - 1),
+    );
     for (const b of stock) {
       if (need <= 0) break;
       if (b.lastDay < day || b.left <= 0) continue;
@@ -72,11 +97,24 @@ export function simulate(batches: StockBatch[], f: Demand, today: string) {
     }
     for (const b of stock) {
       if (b.lastDay === day && b.left > EPS) {
-        expiryRisk.push({ id: b.id, batchNumber: b.batchNumber, expiryDate: b.expiryDate, quantity: b.quantity, unitsAtRisk: round2(b.left) });
+        expiryRisk.push({
+          id: b.id,
+          batchNumber: b.batchNumber,
+          expiryDate: b.expiryDate,
+          quantity: b.quantity,
+          unitsAtRisk: round2(b.left),
+        });
       }
     }
-    if (!stockout && day <= STOCKOUT_HORIZON && stock.every((b) => b.lastDay <= day || b.left <= EPS)) {
-      stockout = { date: isoDate(Date.parse(today) + (day - 1) * DAY), days: day - 1 };
+    if (
+      !stockout &&
+      day <= STOCKOUT_HORIZON &&
+      stock.every((b) => b.lastDay <= day || b.left <= EPS)
+    ) {
+      stockout = {
+        date: isoDate(Date.parse(today) + (day - 1) * DAY),
+        days: day - 1,
+      };
     }
   }
   return {
@@ -91,36 +129,48 @@ export class ReplenishmentService {
     private readonly replenishment: ReplenishmentRepository,
     private readonly forecasting: ForecastingService,
     private readonly purchaseOrders: PurchaseOrdersService,
+    private readonly pharmacies: PharmaciesService,
   ) {}
 
   /** Every live medicine with all the inputs behind its suggestion. Reads saved forecasts only. */
   async list(pharmacyId: string) {
-    const [meds, batchRows, forecastRows, orders] = await Promise.all([
+    const [meds, batchRows, forecastRows, orders, today] = await Promise.all([
       this.replenishment.medicines(pharmacyId),
       this.replenishment.batches(pharmacyId),
       this.replenishment.latestForecasts(pharmacyId),
       this.replenishment.onOrder(pharmacyId),
+      this.pharmacies.today(pharmacyId),
     ]);
-    const today = isoDate(Date.now());
     const onOrder = new Map(orders.map((o) => [o.medicineId, o.units]));
 
     const items = meds.map((m) => {
       const rows = forecastRows.filter((r) => r.medicineId === m.id);
-      const units = (h: number) => rows.find((r) => r.horizonDays === h)?.predictedUnits;
+      const units = (h: number) =>
+        rows.find((r) => r.horizonDays === h)?.predictedUnits;
       const [u7, u14, u30] = [units(7), units(14), units(30)];
-      const demand = u7 !== undefined && u14 !== undefined && u30 !== undefined ? { units7: u7, units14: u14, units30: u30 } : null;
+      const demand =
+        u7 !== undefined && u14 !== undefined && u30 !== undefined
+          ? { units7: u7, units14: u14, units30: u30 }
+          : null;
       const forecast = demand && {
         generatedAt: rows[0].generatedAt,
         historyEnd: rows[0].historyEndDate,
-        method: rows.some((r) => r.method === 'model') ? ('model' as const) : ('baseline' as const),
+        method: rows.some((r) => r.method === 'model')
+          ? ('model' as const)
+          : ('baseline' as const),
         ...demand,
       };
 
       const stock = batchRows.filter((b) => b.medicineId === m.id);
-      const sum = (bs: typeof stock) => round2(bs.reduce((s, b) => s + b.quantity, 0));
-      const usableStock = sum(stock.filter((b) => daysBetween(today, b.expiryDate) > m.leadTimeDays));
+      const sum = (bs: typeof stock) =>
+        round2(bs.reduce((s, b) => s + b.quantity, 0));
+      const usableStock = sum(
+        stock.filter((b) => daysBetween(today, b.expiryDate) > m.leadTimeDays),
+      );
       const ordered = round2(onOrder.get(m.id) ?? 0);
-      const flags = demand ? simulate(stock, demand, today) : { stockout: null, expiryRisk: [] };
+      const flags = demand
+        ? simulate(stock, demand, today)
+        : { stockout: null, expiryRisk: [] };
 
       return {
         medicineId: m.id,
@@ -131,9 +181,17 @@ export class ReplenishmentService {
         onOrder: ordered,
         leadTimeDays: m.leadTimeDays,
         forecast,
-        ...suggest({ forecast: demand, leadTimeDays: m.leadTimeDays, safetyOverride: m.safetyStock, usableStock, onOrder: ordered }),
+        ...suggest({
+          forecast: demand,
+          leadTimeDays: m.leadTimeDays,
+          safetyOverride: m.safetyStock,
+          usableStock,
+          onOrder: ordered,
+        }),
         ...flags,
-        dismissed: !!m.reorderDismissedAt && (!forecast || m.reorderDismissedAt > forecast.generatedAt),
+        dismissed:
+          !!m.reorderDismissedAt &&
+          (!forecast || m.reorderDismissedAt > forecast.generatedAt),
       };
     });
 
@@ -166,11 +224,25 @@ export class ReplenishmentService {
     await this.setDismissed(pharmacyId, medicineId, null);
   }
 
-  accept(pharmacyId: string, supplierId: string | undefined, items: { medicineId: string; quantity: number }[], userId: string) {
-    return this.purchaseOrders.addToDraft(pharmacyId, supplierId, items, userId);
+  accept(
+    pharmacyId: string,
+    supplierId: string | undefined,
+    items: { medicineId: string; quantity: number }[],
+    userId: string,
+  ) {
+    return this.purchaseOrders.addToDraft(
+      pharmacyId,
+      supplierId,
+      items,
+      userId,
+    );
   }
 
-  private async setDismissed(pharmacyId: string, medicineId: string, at: Date | null) {
+  private async setDismissed(
+    pharmacyId: string,
+    medicineId: string,
+    at: Date | null,
+  ) {
     if (!(await this.replenishment.setDismissed(pharmacyId, medicineId, at))) {
       throw new NotFoundException('Medicine not found');
     }

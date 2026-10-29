@@ -13,7 +13,15 @@ import { AppModule } from '../app.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import { Transactions } from './db.module.js';
-import { batches, medicines, pharmacies, pharmacyMembers, saleItems, sales, users } from './schema.js';
+import {
+  batches,
+  medicines,
+  pharmacies,
+  pharmacyMembers,
+  saleItems,
+  sales,
+  users,
+} from './schema.js';
 
 const DEMO_NAME = 'Demo Pharmacy (example data)';
 const DAY = 86_400_000;
@@ -43,7 +51,12 @@ const UNIT_COST: Record<string, number> = {
 };
 
 // One medicine per badge state the frontend shows; everything else is healthy.
-type Scenario = 'healthy' | 'expired-on-shelf' | 'expiring-soon' | 'below-min' | 'out-of-stock';
+type Scenario =
+  | 'healthy'
+  | 'expired-on-shelf'
+  | 'expiring-soon'
+  | 'below-min'
+  | 'out-of-stock';
 const SCENARIO: Record<string, Scenario> = {
   M01AB: 'expired-on-shelf',
   M01AE: 'expiring-soon',
@@ -53,7 +66,12 @@ const SCENARIO: Record<string, Scenario> = {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const todayUtc = () => Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+const todayUtc = () =>
+  Date.UTC(
+    new Date().getUTCFullYear(),
+    new Date().getUTCMonth(),
+    new Date().getUTCDate(),
+  );
 
 type Day = { date: number; units: Record<string, number> };
 
@@ -65,7 +83,10 @@ function readSales(path: string): Day[] {
     const cells = line.split(',');
     const [m, d, y] = cells[cols.indexOf('datum')].split('/').map(Number);
     const units = Object.fromEntries(
-      Object.keys(CATEGORIES).map((code) => [code, Number(cells[cols.indexOf(code)]) || 0]),
+      Object.keys(CATEGORIES).map((code) => [
+        code,
+        Number(cells[cols.indexOf(code)]) || 0,
+      ]),
     );
     return { date: Date.UTC(y, m - 1, d), units };
   });
@@ -73,54 +94,90 @@ function readSales(path: string): Day[] {
 
 async function main() {
   const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
-  if (!ownerEmail) throw new Error('Set SEED_OWNER_EMAIL in .env to a user who has registered in the app.');
-  const csvPath = resolve(process.env.SEED_SALES_CSV ?? '../ml-service/data/salesdaily.csv');
+  if (!ownerEmail)
+    throw new Error(
+      'Set SEED_OWNER_EMAIL in .env to a user who has registered in the app.',
+    );
+  const csvPath = resolve(
+    process.env.SEED_SALES_CSV ?? '../ml-service/data/salesdaily.csv',
+  );
 
-  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
+  const app = await NestFactory.createApplicationContext(AppModule, {
+    logger: ['error', 'warn'],
+  });
   try {
     const inventory = app.get(InventoryService);
     const pharmaciesService = app.get(PharmaciesService);
 
     let history: Day[] = [];
-    if (existsSync(csvPath)) history = readSales(csvPath).sort((a, b) => a.date - b.date);
+    if (existsSync(csvPath))
+      history = readSales(csvPath).sort((a, b) => a.date - b.date);
     else console.warn(`! ${csvPath} not found: skipping sales history`);
 
     // The last history day lands exactly on yesterday: forecasts read the most recent days, so a gap would look
     // like zero sales. (Whole-week shifts kept weekdays aligned but left up to 6 empty days.)
     const yesterday = todayUtc() - DAY;
-    const shiftDays = history.length ? Math.round((yesterday - history.at(-1)!.date) / DAY) : 0;
+    const shiftDays = history.length
+      ? Math.round((yesterday - history.at(-1)!.date) / DAY)
+      : 0;
     const shift = shiftDays * DAY;
 
     // Average daily units per category -> minStock (~1 week of demand) and batch sizes.
     const avg = Object.fromEntries(
       Object.keys(CATEGORIES).map((code) => [
         code,
-        history.length ? history.reduce((s, d) => s + d.units[code], 0) / history.length : 5,
+        history.length
+          ? history.reduce((s, d) => s + d.units[code], 0) / history.length
+          : 5,
       ]),
     );
 
     const summary = await app.get(Transactions).run(async (tx) => {
-      const owner = await tx.query.users.findFirst({ where: eq(users.email, ownerEmail) });
-      if (!owner) throw new Error(`No user ${ownerEmail}: register it in the app first, then re-run.`);
+      const owner = await tx.query.users.findFirst({
+        where: eq(users.email, ownerEmail),
+      });
+      if (!owner)
+        throw new Error(
+          `No user ${ownerEmail}: register it in the app first, then re-run.`,
+        );
 
       await tx.delete(pharmacies).where(eq(pharmacies.name, DEMO_NAME)); // cascades to everything inside
       const pharmacy = await pharmaciesService.createWithOwner(
         owner.id,
-        { name: DEMO_NAME, address: '1 Example Street (demo data, not a real pharmacy)' },
+        {
+          name: DEMO_NAME,
+          address: '1 Example Street (demo data, not a real pharmacy)',
+        },
         tx,
       );
 
       if (process.env.SEED_PASSWORD) {
         const passwordHash = await argon2.hash(process.env.SEED_PASSWORD);
-        const roles = { 'pharmacist@demo.local': 'pharmacist', 'staff@demo.local': 'staff' } as const;
+        const roles = {
+          'pharmacist@demo.local': 'pharmacist',
+          'staff@demo.local': 'staff',
+        } as const;
         await tx
           .insert(users)
-          .values(Object.keys(roles).map((email) => ({ email, passwordHash, fullName: `Demo ${roles[email as keyof typeof roles]}` })))
+          .values(
+            Object.keys(roles).map((email) => ({
+              email,
+              passwordHash,
+              fullName: `Demo ${roles[email as keyof typeof roles]}`,
+            })),
+          )
           .onConflictDoNothing();
-        const roleUsers = await tx.select().from(users).where(inArray(users.email, Object.keys(roles)));
-        await tx
-          .insert(pharmacyMembers)
-          .values(roleUsers.map((u) => ({ pharmacyId: pharmacy.id, userId: u.id, role: roles[u.email as keyof typeof roles] })));
+        const roleUsers = await tx
+          .select()
+          .from(users)
+          .where(inArray(users.email, Object.keys(roles)));
+        await tx.insert(pharmacyMembers).values(
+          roleUsers.map((u) => ({
+            pharmacyId: pharmacy.id,
+            userId: u.id,
+            role: roles[u.email as keyof typeof roles],
+          })),
+        );
       }
 
       const medicineIds: Record<string, string> = {};
@@ -131,16 +188,33 @@ async function main() {
         const minStock = Math.max(1, Math.ceil(7 * daily));
         const [medicine] = await tx
           .insert(medicines)
-          .values({ pharmacyId: pharmacy.id, name: `${code} · ${CATEGORIES[code]}`, atcCode: code, minStock })
+          .values({
+            pharmacyId: pharmacy.id,
+            name: `${code} · ${CATEGORIES[code]}`,
+            atcCode: code,
+            minStock,
+            sellingPrice: Math.round(UNIT_COST[code] * 1.35 * 1000) / 1000, // made-up 35% markup, 7% VAT included
+            taxRate: 7,
+          })
           .returning();
         medicineIds[code] = medicine.id;
 
-        const healthy = { days: 180 + i * 50, qty: Math.ceil(daily * 60) + minStock }; // 6–18 months out
+        const healthy = {
+          days: 180 + i * 50,
+          qty: Math.ceil(daily * 60) + minStock,
+        }; // 6–18 months out
         const plan = {
           healthy: [healthy],
-          'expired-on-shelf': [{ days: -10, qty: Math.ceil(daily * 5) + 3 }, healthy],
-          'expiring-soon': [{ days: 20, qty: Math.ceil(daily * 30) + minStock }],
-          'below-min': [{ days: 240, qty: Math.max(1, Math.floor(minStock / 2)) }],
+          'expired-on-shelf': [
+            { days: -10, qty: Math.ceil(daily * 5) + 3 },
+            healthy,
+          ],
+          'expiring-soon': [
+            { days: 20, qty: Math.ceil(daily * 30) + minStock },
+          ],
+          'below-min': [
+            { days: 240, qty: Math.max(1, Math.floor(minStock / 2)) },
+          ],
           'out-of-stock': [],
         }[SCENARIO[code] ?? 'healthy'];
 
@@ -157,7 +231,14 @@ async function main() {
             })
             .returning();
           await inventory.move(
-            { pharmacyId: pharmacy.id, batchId: batch.id, type: 'receive', quantity: b.qty, reason: 'Demo seed', userId: owner.id },
+            {
+              pharmacyId: pharmacy.id,
+              batchId: batch.id,
+              type: 'receive',
+              quantity: b.qty,
+              reason: 'Demo seed',
+              userId: owner.id,
+            },
             tx,
           );
           batchCount++;
@@ -167,25 +248,46 @@ async function main() {
       // Imported history: sales + items only. No batches, no stock movements.
       let itemCount = 0;
       for (let start = 0; start < history.length; start += 500) {
-        const chunk = history.slice(start, start + 500).map((d) => ({ id: randomUUID(), ...d }));
+        const chunk = history
+          .slice(start, start + 500)
+          .map((d) => ({ id: randomUUID(), ...d }));
         await tx.insert(sales).values(
-          chunk.map((d) => ({ id: d.id, pharmacyId: pharmacy.id, userId: null, source: 'import' as const, soldAt: new Date(d.date + shift + 12 * 3_600_000) })),
+          chunk.map((d) => ({
+            id: d.id,
+            pharmacyId: pharmacy.id,
+            userId: null,
+            source: 'import' as const,
+            soldAt: new Date(d.date + shift + 12 * 3_600_000),
+          })),
         );
         const items = chunk.flatMap((d) =>
           codes
-            .map((code) => ({ saleId: d.id, medicineId: medicineIds[code], quantity: round2(d.units[code]) }))
+            .map((code) => ({
+              saleId: d.id,
+              medicineId: medicineIds[code],
+              quantity: round2(d.units[code]),
+            }))
             .filter((item) => item.quantity > 0),
         );
-        for (let j = 0; j < items.length; j += 2000) await tx.insert(saleItems).values(items.slice(j, j + 2000));
+        for (let j = 0; j < items.length; j += 2000)
+          await tx.insert(saleItems).values(items.slice(j, j + 2000));
         itemCount += items.length;
       }
 
-      return { pharmacyId: pharmacy.id, medicines: codes.length, batches: batchCount, sales: history.length, saleItems: itemCount };
+      return {
+        pharmacyId: pharmacy.id,
+        medicines: codes.length,
+        batches: batchCount,
+        sales: history.length,
+        saleItems: itemCount,
+      };
     });
 
     console.log('Demo pharmacy seeded:', {
       ...summary,
-      historyRange: history.length ? `${isoDate(history[0].date + shift)} → ${isoDate(history.at(-1)!.date + shift)}` : 'none',
+      historyRange: history.length
+        ? `${isoDate(history[0].date + shift)} → ${isoDate(history.at(-1)!.date + shift)}`
+        : 'none',
       shiftDays,
     });
   } finally {

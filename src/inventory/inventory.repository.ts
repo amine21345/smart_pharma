@@ -1,7 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, gt, gte, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  gte,
+  isNull,
+  lte,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
-import { batches, batchIsUsable as usable, medicines, stockMovements } from '../db/schema.js';
+import {
+  batches,
+  batchIsUsable as usable,
+  medicines,
+  stockMovements,
+} from '../db/schema.js';
 
 export type Batch = typeof batches.$inferSelect;
 export type NewBatch = typeof batches.$inferInsert;
@@ -34,19 +51,37 @@ export class InventoryRepository {
   }
 
   /** Returns undefined when the batch number already exists for this medicine. */
-  async createBatch(data: NewBatch, tx: Executor = this.db): Promise<Batch | undefined> {
-    const [batch] = await tx.insert(batches).values(data).onConflictDoNothing().returning();
+  async createBatch(
+    data: NewBatch,
+    tx: Executor = this.db,
+  ): Promise<Batch | undefined> {
+    const [batch] = await tx
+      .insert(batches)
+      .values(data)
+      .onConflictDoNothing()
+      .returning();
     return batch;
   }
 
-  findBatchByNumber(medicineId: string, batchNumber: string, tx: Executor = this.db) {
+  findBatchByNumber(
+    medicineId: string,
+    batchNumber: string,
+    tx: Executor = this.db,
+  ) {
     return tx.query.batches.findFirst({
-      where: and(eq(batches.medicineId, medicineId), eq(batches.batchNumber, batchNumber)),
+      where: and(
+        eq(batches.medicineId, medicineId),
+        eq(batches.batchNumber, batchNumber),
+      ),
     });
   }
 
   /** SELECT ... FOR UPDATE: holds the row until the transaction ends, so concurrent moves queue up. */
-  async lockBatch(pharmacyId: string, batchId: string, tx: Executor): Promise<Batch | undefined> {
+  async lockBatch(
+    pharmacyId: string,
+    batchId: string,
+    tx: Executor,
+  ): Promise<Batch | undefined> {
     const [batch] = await tx
       .select(getTableColumns(batches))
       .from(batches)
@@ -80,8 +115,16 @@ export class InventoryRepository {
       .for('update', { of: batches });
   }
 
-  async setQuantity(batchId: string, quantity: number, tx: Executor): Promise<Batch> {
-    const [batch] = await tx.update(batches).set({ quantity }).where(eq(batches.id, batchId)).returning();
+  async setQuantity(
+    batchId: string,
+    quantity: number,
+    tx: Executor,
+  ): Promise<Batch> {
+    const [batch] = await tx
+      .update(batches)
+      .set({ quantity })
+      .where(eq(batches.id, batchId))
+      .returning();
     return batch;
   }
 
@@ -92,13 +135,20 @@ export class InventoryRepository {
 
   listBatches(medicineId: string, tx: Executor = this.db) {
     return tx
-      .select({ ...getTableColumns(batches), expired: sql<boolean>`not (${usable})` })
+      .select({
+        ...getTableColumns(batches),
+        expired: sql<boolean>`not (${usable})`,
+      })
       .from(batches)
       .where(eq(batches.medicineId, medicineId))
       .orderBy(asc(batches.expiryDate));
   }
 
-  listMovements(pharmacyId: string, f: MovementFilters, tx: Executor = this.db) {
+  listMovements(
+    pharmacyId: string,
+    f: MovementFilters,
+    tx: Executor = this.db,
+  ) {
     const conditions: (SQL | undefined)[] = [
       eq(medicines.pharmacyId, pharmacyId),
       f.medicineId ? eq(batches.medicineId, f.medicineId) : undefined,
@@ -137,7 +187,10 @@ export class InventoryRepository {
         batchNumber: batches.batchNumber,
         expiryDate: batches.expiryDate,
         quantity: batches.quantity,
-        daysLeft: sql<number>`(${batches.expiryDate} - current_date)`.mapWith(Number),
+        daysLeft:
+          sql<number>`(${batches.expiryDate} - pharmacy_today(${pharmacyId}))`.mapWith(
+            Number,
+          ),
         medicineId: medicines.id,
         medicineName: medicines.name,
       })
@@ -148,7 +201,7 @@ export class InventoryRepository {
           eq(medicines.pharmacyId, pharmacyId),
           isNull(medicines.deletedAt),
           gt(batches.quantity, 0),
-          sql`${batches.expiryDate} <= current_date + ${days}::int`,
+          sql`${batches.expiryDate} <= pharmacy_today(${pharmacyId}) + ${days}::int`,
         ),
       )
       .orderBy(asc(batches.expiryDate));

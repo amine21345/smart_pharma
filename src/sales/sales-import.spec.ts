@@ -16,10 +16,13 @@ describe('validateImport', () => {
     { id: 'm3', name: 'Ibuprofen Kids', atcCode: 'M01AE' }, // same ATC code -> ambiguous by code
   ];
   const opts = { today: '2026-10-29', importedDates: new Set(['2026-01-05']) };
-  const run = (body: string) => validateImport(`date,medicine,quantity\n${body}`, medicines, opts);
+  const run = (body: string) =>
+    validateImport(`date,medicine,quantity\n${body}`, medicines, opts);
 
   it('accepts names or ATC codes, fractional quantities, and skips storing zeros', () => {
-    const result = run('2026-01-01,n02be,3.67\n2026-01-01,IBUPROFEN,0\n\n2026-01-02,"Paracetamol 500",2');
+    const result = run(
+      '2026-01-01,n02be,3.67\n2026-01-01,IBUPROFEN,0\n\n2026-01-02,"Paracetamol 500",2',
+    );
     expect(result.errors).toEqual([]);
     expect(result.valid).toBe(3);
     expect(result.rows).toEqual([
@@ -49,9 +52,15 @@ describe('validateImport', () => {
   });
 
   it('requires the three columns, in any order', () => {
-    expect(validateImport('medicine,date\nx,y', medicines, opts).errors).toEqual([
-      { row: 1, message: 'Missing column(s): quantity' },
-    ]);
-    expect(validateImport('Quantity,Medicine,Date\n4,N02BE,2026-01-01', medicines, opts).rows).toHaveLength(1);
+    expect(
+      validateImport('medicine,date\nx,y', medicines, opts).errors,
+    ).toEqual([{ row: 1, message: 'Missing column(s): quantity' }]);
+    expect(
+      validateImport(
+        'Quantity,Medicine,Date\n4,N02BE,2026-01-01',
+        medicines,
+        opts,
+      ).rows,
+    ).toHaveLength(1);
   });
 });

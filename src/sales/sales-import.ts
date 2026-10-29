@@ -1,7 +1,12 @@
 /** CSV import of historical sales: parse + validate, no DB access (unit-tested in sales-import.spec.ts). */
 
 export type MedicineKey = { id: string; name: string; atcCode: string | null };
-export type ImportRow = { row: number; date: string; medicineId: string; quantity: number };
+export type ImportRow = {
+  row: number;
+  date: string;
+  medicineId: string;
+  quantity: number;
+};
 export type RowError = { row: number; message: string };
 
 export const MAX_ERRORS = 200;
@@ -62,10 +67,20 @@ export function validateImport(
 ): { valid: number; rows: ImportRow[]; errors: RowError[] } {
   const [header = [], ...records] = parseCsv(text);
   const names = header.map((h) => h.trim().toLowerCase());
-  const col = { date: names.indexOf('date'), medicine: names.indexOf('medicine'), quantity: names.indexOf('quantity') };
-  const missing = Object.entries(col).filter(([, i]) => i < 0).map(([name]) => name);
+  const col = {
+    date: names.indexOf('date'),
+    medicine: names.indexOf('medicine'),
+    quantity: names.indexOf('quantity'),
+  };
+  const missing = Object.entries(col)
+    .filter(([, i]) => i < 0)
+    .map(([name]) => name);
   if (missing.length) {
-    return { valid: 0, rows: [], errors: [{ row: 1, message: `Missing column(s): ${missing.join(', ')}` }] };
+    return {
+      valid: 0,
+      rows: [],
+      errors: [{ row: 1, message: `Missing column(s): ${missing.join(', ')}` }],
+    };
   }
 
   // name or ATC code (case-insensitive) -> medicine ids; more than one id = ambiguous
@@ -94,26 +109,38 @@ export function validateImport(
     const quantity = cells[col.quantity]?.trim() ?? '';
 
     // new Date('2026-02-30') rolls over to March, so compare the round trip
-    if (!DATE.test(date) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
+    if (
+      !DATE.test(date) ||
+      new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date
+    ) {
       return fail(`Invalid date "${date}" (use YYYY-MM-DD)`);
     }
     if (date > opts.today) return fail(`Date ${date} is in the future`);
-    if (opts.importedDates.has(date)) return fail(`${date} already has imported sales`);
+    if (opts.importedDates.has(date))
+      return fail(`${date} already has imported sales`);
 
     const ids = byKey.get(medicine.toLowerCase());
-    if (!ids) return fail(`Unknown medicine "${medicine}" (use its name or ATC code)`);
-    if (ids.size > 1) return fail(`"${medicine}" matches ${ids.size} medicines; use the exact name`);
+    if (!ids)
+      return fail(`Unknown medicine "${medicine}" (use its name or ATC code)`);
+    if (ids.size > 1)
+      return fail(
+        `"${medicine}" matches ${ids.size} medicines; use the exact name`,
+      );
     const [medicineId] = ids;
 
     if (!QUANTITY.test(quantity) || Number(quantity) > MAX_QUANTITY) {
-      return fail(`Invalid quantity "${quantity}" (a number ≥ 0 with at most 2 decimals)`);
+      return fail(
+        `Invalid quantity "${quantity}" (a number ≥ 0 with at most 2 decimals)`,
+      );
     }
     const key = `${date}|${medicineId}`;
-    if (seen.has(key)) return fail(`Duplicate row for "${medicine}" on ${date}`);
+    if (seen.has(key))
+      return fail(`Duplicate row for "${medicine}" on ${date}`);
     seen.add(key);
 
     valid++;
-    if (Number(quantity) > 0) rows.push({ row, date, medicineId, quantity: Number(quantity) });
+    if (Number(quantity) > 0)
+      rows.push({ row, date, medicineId, quantity: Number(quantity) });
   });
 
   return { valid, rows, errors };

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AuthModule } from './auth/auth.module.js';
+import { CashSessionsModule } from './cash-sessions/cash-sessions.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { DbModule } from './db/db.module.js';
 import { ForecastingModule } from './forecasting/forecasting.module.js';
@@ -31,6 +32,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     MedicinesModule,
     InventoryModule,
     SalesModule,
+    CashSessionsModule,
     ForecastingModule,
     DashboardModule,
     PurchaseOrdersModule,
