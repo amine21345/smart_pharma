@@ -1,0 +1,1 @@
+ALTER TABLE "sales" ADD COLUMN "voided_at" timestamp with time zone;

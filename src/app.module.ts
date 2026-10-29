@@ -1,0 +1,40 @@
+import { Module } from '@nestjs/common';
+import { createObserveModule } from '@nestjs/observe';
+import { AuthModule } from './auth/auth.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
+import { DbModule } from './db/db.module.js';
+import { ForecastingModule } from './forecasting/forecasting.module.js';
+import { InventoryModule } from './inventory/inventory.module.js';
+import { MedicinesModule } from './medicines/medicines.module.js';
+import { PharmaciesModule } from './pharmacies/pharmacies.module.js';
+import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module.js';
+import { ReplenishmentModule } from './replenishment/replenishment.module.js';
+import { SalesModule } from './sales/sales.module.js';
+import { UsersModule } from './users/users.module.js';
+
+export const { ObserveModule, ObserveInstrument } = createObserveModule();
+
+@Module({
+  imports: [
+    // Distributed tracing, auto-correlated logs, request/job metrics, error
+    // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
+    // then run `npx @nestjs/observe link` to write your key pair into .env.
+    ObserveModule.forRoot({
+      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
+      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+      serviceId: 'backend',
+    }),
+    DbModule,
+    UsersModule,
+    PharmaciesModule,
+    AuthModule,
+    MedicinesModule,
+    InventoryModule,
+    SalesModule,
+    ForecastingModule,
+    DashboardModule,
+    PurchaseOrdersModule,
+    ReplenishmentModule,
+  ],
+})
+export class AppModule {}

@@ -1,0 +1,121 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsEmail,
+  IsIn,
+  IsISO8601,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsPositive,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { purchaseOrderStatus } from '../db/schema.js';
+import type { PurchaseOrderStatus } from './purchase-orders.repository.js';
+
+const qty = { maxDecimalPlaces: 2 };
+const MAX_QTY = 99_999_999; // numeric(10,2)
+
+export class CreateSupplierDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  phone?: string | null;
+
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(150)
+  email?: string | null;
+}
+
+export class UpdateSupplierDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  phone?: string | null;
+
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(150)
+  email?: string | null;
+}
+
+export class ListOrdersQuery {
+  @IsOptional()
+  @IsIn(purchaseOrderStatus.enumValues)
+  status?: PurchaseOrderStatus;
+}
+
+export class UpdateOrderDto {
+  @IsOptional() // null = no supplier
+  @IsUUID()
+  supplierId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string | null;
+}
+
+export class UpdateItemDto {
+  @IsOptional()
+  @IsNumber(qty)
+  @IsPositive()
+  @Max(MAX_QTY)
+  quantity?: number;
+
+  @IsOptional() // null clears it
+  @IsNumber(qty)
+  @Min(0)
+  @Max(MAX_QTY)
+  unitCost?: number | null;
+}
+
+export class ReceiveLineDto {
+  @IsUUID()
+  itemId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  batchNumber: string;
+
+  @IsISO8601({ strict: true }) // YYYY-MM-DD
+  expiryDate: string;
+
+  @IsNumber(qty)
+  @IsPositive()
+  @Max(MAX_QTY)
+  quantity: number;
+
+  @IsOptional()
+  @IsNumber(qty)
+  @Min(0)
+  @Max(MAX_QTY)
+  unitCost?: number;
+}
+
+export class ReceiveOrderDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => ReceiveLineDto)
+  items: ReceiveLineDto[];
+}
