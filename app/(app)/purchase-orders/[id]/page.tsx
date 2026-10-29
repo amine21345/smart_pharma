@@ -53,7 +53,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 <DeleteOrderDialog orderId={o.id} />
               </>
             )}
-            {o.status === "sent" && <ReceiveOrderDialog orderId={o.id} items={o.items} today={today()} />}
+            {o.status === "sent" && <ReceiveOrderDialog orderId={o.id} items={o.items} today={today(pharmacy.timezone)} />}
           </div>
         </div>
         {o.note && <p className="text-muted-foreground">{o.note}</p>}

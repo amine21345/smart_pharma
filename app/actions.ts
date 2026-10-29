@@ -73,11 +73,28 @@ export async function updatePharmacy(_: DialogState, form: FormData): Promise<Di
     name: field(form, "name"),
     address: field(form, "address"),
     expiryWarningDays: field(form, "expiryWarningDays"),
+    currency: field(form, "currency").toUpperCase(),
+    timezone: field(form, "timezone"),
+    taxId: field(form, "taxId"),
+    receiptFooter: field(form, "receiptFooter"),
+    paymentMethods: field(form, "paymentMethods"),
+    maxStaffDiscountPercent: field(form, "maxStaffDiscountPercent"),
   }
   try {
     await api(`/pharmacies/${(await getCurrentPharmacy()).id}`, {
       method: "PATCH",
-      body: JSON.stringify({ name: values.name, address: values.address || null, expiryWarningDays: Number(values.expiryWarningDays) }),
+      body: JSON.stringify({
+        name: values.name,
+        address: values.address || null,
+        expiryWarningDays: Number(values.expiryWarningDays),
+        currency: values.currency,
+        timezone: values.timezone,
+        taxId: values.taxId || null,
+        receiptFooter: values.receiptFooter || null,
+        // "cash, card, cheque" -> ["cash", "card", "cheque"]
+        paymentMethods: [...new Set(values.paymentMethods.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean))],
+        maxStaffDiscountPercent: Number(values.maxStaffDiscountPercent),
+      }),
     })
   } catch (err) {
     if (!(err instanceof ApiError)) throw err

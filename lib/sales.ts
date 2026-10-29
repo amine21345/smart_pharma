@@ -11,9 +11,28 @@ export type Sale = {
   userName: string | null
   voidedAt: string | null
   totalUnits: number
-  items: { medicineId: string; medicineName: string; batchNumber: string | null; quantity: number }[]
+  total: number | null // paid, tax included; null for imported history
+  taxTotal: number | null
+  discount: number | null
+  receiptNumber: number | null
+  prescriptionRef: string | null
+  cashSessionId: string | null
+  payments: { method: string; amount: number }[]
+  returns: { id: string; reason: string; refundMethod: string; refundAmount: number; userName: string | null; createdAt: string }[]
+  items: {
+    id: string
+    gross: number | null // quantity × unit price
+    discount: number | null // its share of line and sale discounts
+    returnedQuantity: number
+    medicineId: string
+    medicineName: string
+    batchNumber: string | null
+    quantity: number
+    unitPrice: number | null // snapshot at sale time, per unit
+    taxRate: number | null
+  }[]
 }
-export type SalesPeriod = { period: string; units: number }
+export type SalesPeriod = { period: string; units: number; revenue: number | null }
 
 export async function listSales(q: { from?: string; to?: string; source?: SaleSource; page?: number }) {
   const params = new URLSearchParams({ page: String(q.page ?? 1) })
@@ -27,4 +46,8 @@ export async function listSales(q: { from?: string; to?: string; source?: SaleSo
 export async function salesSummary(medicineId: string | undefined, groupBy: "day" | "week" | "month", from: string) {
   const params = new URLSearchParams({ groupBy, from, ...(medicineId && { medicineId }) })
   return api<SalesPeriod[]>(`${await pharmacyPath()}/sales/summary?${params}`)
+}
+
+export async function getSale(id: string) {
+  return api<Sale>(`${await pharmacyPath()}/sales/${id}`)
 }

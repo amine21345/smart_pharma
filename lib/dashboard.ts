@@ -10,8 +10,8 @@ export type DashboardStats = {
   outOfStock: number
   expiringSoon: number
   expired: number
-  salesToday: { sales: number; units: number }
-  salesLast7Days: { sales: number; units: number }
+  salesToday: { sales: number; units: number; revenue: number }
+  salesLast7Days: { sales: number; units: number; revenue: number }
   inventoryValue: { value: number; batchesWithoutCost: number }
   expiryWarningDays: number
 }

@@ -58,3 +58,23 @@ export async function importSales(_: FormState, form: FormData): Promise<FormSta
   refresh()
   return { ok: true }
 }
+
+/** Partial return. The form posts `qty-<saleItemId>` and `restock-<saleItemId>` per line; empty or 0 = not returned. */
+export async function returnSale(saleId: string, _: FormState, form: FormData): Promise<FormState> {
+  const items = [...form.keys()]
+    .filter((k) => k.startsWith("qty-"))
+    .map((k) => ({ saleItemId: k.slice(4), quantity: Number(form.get(k) || 0), restock: form.get(`restock-${k.slice(4)}`) === "on" }))
+    .filter((i) => i.quantity > 0)
+  if (items.length === 0) return { error: "Enter a quantity for at least one line." }
+  try {
+    await api(`${await pharmacyPath()}/sales/${saleId}/returns`, {
+      method: "POST",
+      body: JSON.stringify({ items, reason: String(form.get("reason") ?? "").trim(), refundMethod: String(form.get("refundMethod")) }),
+    })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.message }
+  }
+  refresh()
+  return { ok: true }
+}

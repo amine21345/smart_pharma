@@ -14,6 +14,12 @@ export type Medicine = {
   minStock: number
   leadTimeDays: number // supplier lead time, 1–90
   safetyStock: number | null // null = auto (0.5 × 7-day forecast)
+  sellingPrice: number | null // per pack, tax included; null = not priced, can't be sold
+  taxRate: number // percent
+  gtin: string | null // barcode
+  prescriptionRequired: boolean
+  packSize: number // units per pack; stock and sale quantities are always units
+  sellBy: "unit" | "pack"
   createdAt: string
   stock: number // non-expired batches only
   nearestExpiry: string | null // earliest batch still holding stock; may be in the past
@@ -27,6 +33,16 @@ export type Batch = {
   receivedAt: string
   expired: boolean
 }
+export type PriceChange = {
+  oldPrice: number | null
+  newPrice: number | null
+  oldTaxRate: number | null
+  newTaxRate: number | null
+  userName: string | null
+  changedAt: string
+}
+/** Per unit, tax excluded, against the latest batch cost. Null until both a price and a cost exist. */
+export type Margin = { unitPrice: number; unitCost: number; amount: number; percent: number | null }
 export type MovementType = "receive" | "sale" | "adjust" | "return" | "expire"
 export type Movement = {
   id: string
@@ -71,7 +87,9 @@ export async function listAllMedicines() {
 
 export async function getMedicine(id: string) {
   try {
-    return await api<Medicine & { batches: Batch[]; movements: Movement[] }>(`${await pharmacyPath()}/medicines/${id}`)
+    return await api<Medicine & { batches: Batch[]; movements: Movement[]; priceHistory: PriceChange[]; margin: Margin | null }>(
+      `${await pharmacyPath()}/medicines/${id}`
+    )
   } catch (err) {
     // 404 = not in this pharmacy (or deleted); 400 = not a valid id
     if (err instanceof ApiError && (err.status === 404 || err.status === 400)) notFound()

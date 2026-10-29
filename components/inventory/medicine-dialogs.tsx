@@ -1,9 +1,10 @@
 "use client"
 
-import { createMedicine, deleteMedicine, updateMedicine } from "@/app/(app)/inventory/actions"
+import { createMedicine, deleteMedicine, importPrices, updateMedicine } from "@/app/(app)/inventory/actions"
 import { FormDialog } from "@/components/form-dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 
 type MedicineFields = {
   id: string
@@ -15,10 +16,16 @@ type MedicineFields = {
   minStock: number
   leadTimeDays: number
   safetyStock: number | null
+  sellingPrice: number | null
+  taxRate: number
+  gtin: string | null
+  prescriptionRequired: boolean
+  packSize: number
+  sellBy: "unit" | "pack"
 }
 
-/** Add a medicine, or edit one when `medicine` is given. */
-export function MedicineDialog({ medicine }: { medicine?: MedicineFields }) {
+/** Add a medicine, or edit one when `medicine` is given. `canPrice` = owner/pharmacist (sees price and tax). */
+export function MedicineDialog({ medicine, canPrice }: { medicine?: MedicineFields; canPrice: boolean }) {
   const editing = !!medicine
   return (
     <FormDialog
@@ -40,6 +47,12 @@ export function MedicineDialog({ medicine }: { medicine?: MedicineFields }) {
           minStock: String(medicine?.minStock ?? 0),
           leadTimeDays: String(medicine?.leadTimeDays ?? 7),
           safetyStock: medicine?.safetyStock == null ? "" : String(medicine.safetyStock),
+          sellingPrice: medicine?.sellingPrice == null ? "" : String(medicine.sellingPrice),
+          taxRate: String(medicine?.taxRate ?? 0),
+          gtin: medicine?.gtin ?? "",
+          prescriptionRequired: medicine?.prescriptionRequired ? "true" : "",
+          packSize: String(medicine?.packSize ?? 1),
+          sellBy: medicine?.sellBy ?? "unit",
         }
         return (
           <>
@@ -71,7 +84,50 @@ export function MedicineDialog({ medicine }: { medicine?: MedicineFields }) {
                 <FieldLabel htmlFor={`${id}-strength`}>Strength</FieldLabel>
                 <Input id={`${id}-strength`} name="strength" maxLength={50} placeholder="500 mg" defaultValue={v.strength} />
               </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-gtin`}>Barcode</FieldLabel>
+                <Input
+                  id={`${id}-gtin`}
+                  name="gtin"
+                  inputMode="numeric"
+                  pattern="\d{8,14}"
+                  title="8 to 14 digits (EAN/GTIN)"
+                  placeholder="Scan or type"
+                  defaultValue={v.gtin}
+                />
+              </Field>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                <input type="checkbox" name="prescriptionRequired" defaultChecked={v.prescriptionRequired === "true"} className="size-4" />
+                Prescription required
+              </label>
             </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor={`${id}-packSize`}>Units per pack</FieldLabel>
+                <Input id={`${id}-packSize`} name="packSize" type="number" required min={1} max={10000} step={1} defaultValue={v.packSize} />
+                <FieldDescription>Stock is always counted in units.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-sellBy`}>Sold by</FieldLabel>
+                <NativeSelect id={`${id}-sellBy`} name="sellBy" defaultValue={v.sellBy} className="w-full">
+                  <NativeSelectOption value="unit">Unit</NativeSelectOption>
+                  <NativeSelectOption value="pack">Pack</NativeSelectOption>
+                </NativeSelect>
+              </Field>
+            </div>
+            {canPrice && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor={`${id}-sellingPrice`}>Selling price per pack</FieldLabel>
+                  <Input id={`${id}-sellingPrice`} name="sellingPrice" type="number" min={0} step={0.001} placeholder="Not priced" defaultValue={v.sellingPrice} />
+                  <FieldDescription>Tax included. Empty = can&apos;t be sold yet.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor={`${id}-taxRate`}>Tax rate (%)</FieldLabel>
+                  <Input id={`${id}-taxRate`} name="taxRate" type="number" required min={0} max={100} step={0.01} defaultValue={v.taxRate} />
+                </Field>
+              </div>
+            )}
             <Field>
               <FieldLabel htmlFor={`${id}-minStock`}>Minimum stock</FieldLabel>
               <Input id={`${id}-minStock`} name="minStock" type="number" min={0} step={1} defaultValue={v.minStock} className="max-w-40" />
@@ -107,5 +163,29 @@ export function DeleteMedicineDialog({ medicine }: { medicine: { id: string; nam
       submitVariant="destructive"
       action={() => deleteMedicine(medicine.id)}
     />
+  )
+}
+
+export function ImportPricesDialog() {
+  return (
+    <FormDialog
+      trigger="Import prices"
+      triggerVariant="outline"
+      title="Update prices from a CSV"
+      description="Every change is kept in each medicine's price history. Past sales keep the price they were sold at."
+      submitLabel="Update prices"
+      action={importPrices}
+    >
+      {({ id }) => (
+        <Field>
+          <FieldLabel htmlFor={`${id}-file`}>CSV file</FieldLabel>
+          <Input id={`${id}-file`} name="file" type="file" accept=".csv,text/csv" required />
+          <FieldDescription>
+            Columns <code>medicine,price</code> and optionally <code>taxRate</code>. Medicine by barcode, name or ATC code; price
+            per pack, tax included; an empty tax rate keeps the current one. If any row is wrong, nothing changes. Max 5 MB.
+          </FieldDescription>
+        </Field>
+      )}
+    </FormDialog>
   )
 }

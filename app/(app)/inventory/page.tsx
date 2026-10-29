@@ -2,7 +2,7 @@ import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { Suspense } from "react"
-import { MedicineDialog } from "@/components/inventory/medicine-dialogs"
+import { ImportPricesDialog, MedicineDialog } from "@/components/inventory/medicine-dialogs"
 import { StatusBadges } from "@/components/inventory/status-badges"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { getExpiring, listMedicines } from "@/lib/inventory"
-import { expiresIn, formatQty, medicineStatus } from "@/lib/stock"
+import { expiresIn, formatMoney, formatQty, medicineStatus, today } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Inventory · SmartPharma" }
 
@@ -20,7 +20,9 @@ export default function InventoryPage({ searchParams }: PageProps<"/inventory">)
     <div className="flex flex-col gap-6 py-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">Inventory</h1>
-        <MedicineDialog />
+        <Suspense fallback={<Skeleton className="h-9 w-48" />}>
+          <Actions />
+        </Suspense>
       </div>
       <Suspense fallback={null}>
         <ExpiringSoon />
@@ -28,6 +30,17 @@ export default function InventoryPage({ searchParams }: PageProps<"/inventory">)
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
         <Medicines searchParams={searchParams} />
       </Suspense>
+    </div>
+  )
+}
+
+async function Actions() {
+  const { role } = await getCurrentPharmacy()
+  const canPrice = role !== "staff"
+  return (
+    <div className="flex gap-2">
+      {canPrice && <ImportPricesDialog />}
+      <MedicineDialog canPrice={canPrice} />
     </div>
   )
 }
@@ -68,7 +81,7 @@ async function Medicines({ searchParams }: { searchParams: PageProps<"/inventory
   const search = typeof sp.search === "string" ? sp.search : ""
   const lowStock = sp.lowStock === "true"
   const page = Math.max(1, Number(sp.page) || 1)
-  const [{ items, total, pageSize }, { expiryWarningDays }] = await Promise.all([
+  const [{ items, total, pageSize }, { expiryWarningDays, currency, timezone }] = await Promise.all([
     listMedicines({ search, lowStock, page }),
     getCurrentPharmacy(),
   ])
@@ -78,7 +91,7 @@ async function Medicines({ searchParams }: { searchParams: PageProps<"/inventory
   return (
     <div className="flex flex-col gap-4">
       <Form action="/inventory" className="flex flex-wrap items-center gap-3">
-        <Input name="search" defaultValue={search} placeholder="Search name, generic or ATC code" className="max-w-xs" aria-label="Search medicines" />
+        <Input name="search" defaultValue={search} placeholder="Search name, generic, ATC or barcode" className="max-w-xs" aria-label="Search medicines" />
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="lowStock" value="true" defaultChecked={lowStock} className="size-4" />
           Low stock only
@@ -100,6 +113,7 @@ async function Medicines({ searchParams }: { searchParams: PageProps<"/inventory
               <TableHead>ATC</TableHead>
               <TableHead className="text-right">Stock</TableHead>
               <TableHead className="text-right">Min</TableHead>
+              <TableHead className="text-right">Price</TableHead>
               <TableHead>Nearest expiry</TableHead>
               <TableHead>Status</TableHead>
             </TableRow>
@@ -118,9 +132,12 @@ async function Medicines({ searchParams }: { searchParams: PageProps<"/inventory
                 <TableCell className="font-mono text-xs">{m.atcCode ?? "—"}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatQty(m.stock)}</TableCell>
                 <TableCell className="text-right tabular-nums text-muted-foreground">{m.minStock}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {m.sellingPrice == null ? <span className="text-amber-600 dark:text-amber-400">Not priced</span> : formatMoney(m.sellingPrice, currency)}
+                </TableCell>
                 <TableCell className="tabular-nums">{m.nearestExpiry ?? "—"}</TableCell>
                 <TableCell>
-                  <StatusBadges statuses={medicineStatus(m, expiryWarningDays)} />
+                  <StatusBadges statuses={medicineStatus(m, expiryWarningDays, today(timezone))} />
                 </TableCell>
               </TableRow>
             ))}

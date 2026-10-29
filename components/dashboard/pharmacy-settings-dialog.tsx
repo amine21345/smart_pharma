@@ -4,7 +4,11 @@ import { updatePharmacy } from "@/app/actions"
 import { FormDialog } from "@/components/form-dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Textarea } from "@/components/ui/textarea"
 import type { Pharmacy } from "@/lib/auth"
+
+const TIMEZONES = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])]
 
 export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
   return (
@@ -20,6 +24,12 @@ export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
           name: pharmacy.name,
           address: pharmacy.address ?? "",
           expiryWarningDays: String(pharmacy.expiryWarningDays),
+          currency: pharmacy.currency,
+          timezone: pharmacy.timezone,
+          taxId: pharmacy.taxId ?? "",
+          receiptFooter: pharmacy.receiptFooter ?? "",
+          paymentMethods: pharmacy.paymentMethods.join(", "),
+          maxStaffDiscountPercent: String(pharmacy.maxStaffDiscountPercent),
         }
         return (
           <>
@@ -46,6 +56,60 @@ export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
               />
               <FieldDescription>Batches expiring within this many days are flagged on the dashboard and in inventory.</FieldDescription>
             </Field>
+            <div className="grid gap-4 sm:grid-cols-[8rem_1fr]">
+              <Field>
+                <FieldLabel htmlFor={`${id}-currency`}>Currency</FieldLabel>
+                <Input
+                  id={`${id}-currency`}
+                  name="currency"
+                  required
+                  pattern="[A-Za-z]{3}"
+                  title="ISO code, e.g. TND, EUR, IDR"
+                  maxLength={3}
+                  defaultValue={v.currency}
+                  className="uppercase"
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-timezone`}>Timezone</FieldLabel>
+                <NativeSelect id={`${id}-timezone`} name="timezone" defaultValue={v.timezone} className="w-full">
+                  {TIMEZONES.map((tz) => (
+                    <NativeSelectOption key={tz} value={tz}>
+                      {tz}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </Field>
+            </div>
+            <FieldDescription>“Today”, expiry dates and daily sales follow this timezone.</FieldDescription>
+            <Field>
+              <FieldLabel htmlFor={`${id}-taxId`}>Tax ID (on receipts)</FieldLabel>
+              <Input id={`${id}-taxId`} name="taxId" maxLength={50} defaultValue={v.taxId} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${id}-receiptFooter`}>Receipt footer</FieldLabel>
+              <Textarea id={`${id}-receiptFooter`} name="receiptFooter" maxLength={300} rows={2} defaultValue={v.receiptFooter} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+              <Field>
+                <FieldLabel htmlFor={`${id}-paymentMethods`}>Payment methods</FieldLabel>
+                <Input id={`${id}-paymentMethods`} name="paymentMethods" required defaultValue={v.paymentMethods} />
+                <FieldDescription>Comma-separated. “cash” is the one counted in the till.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-maxStaffDiscountPercent`}>Staff discount limit (%)</FieldLabel>
+                <Input
+                  id={`${id}-maxStaffDiscountPercent`}
+                  name="maxStaffDiscountPercent"
+                  type="number"
+                  required
+                  min={0}
+                  max={100}
+                  step={0.01}
+                  defaultValue={v.maxStaffDiscountPercent}
+                />
+              </Field>
+            </div>
           </>
         )
       }}

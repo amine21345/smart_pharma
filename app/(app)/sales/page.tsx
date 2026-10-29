@@ -2,7 +2,7 @@ import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { Suspense } from "react"
-import { ImportSalesDialog, NewSaleDialog, VoidSaleDialog } from "@/components/sales/sales-dialogs"
+import { ImportSalesDialog, NewSaleDialog, ReturnSaleDialog, VoidSaleDialog } from "@/components/sales/sales-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,11 +12,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { getCurrentPharmacy } from "@/lib/auth"
 import { listAllMedicines } from "@/lib/inventory"
 import { type Sale, type SaleSource, listSales } from "@/lib/sales"
-import { formatQty } from "@/lib/stock"
+import { formatMoney, formatQty } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Sales · SmartPharma" }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
 
 export default function SalesPage({ searchParams }: PageProps<"/sales">) {
   return (
@@ -39,7 +38,7 @@ async function Actions() {
   return (
     <div className="flex gap-2">
       {pharmacy.role !== "staff" && <ImportSalesDialog />}
-      <NewSaleDialog medicines={medicines.map(({ id, name, stock }) => ({ id, name, stock }))} />
+      <NewSaleDialog medicines={medicines.map(({ id, name, stock, sellingPrice }) => ({ id, name, stock, priced: sellingPrice != null }))} />
     </div>
   )
 }
@@ -56,6 +55,7 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
     getCurrentPharmacy(),
   ])
   const pages = Math.max(1, Math.ceil(total / pageSize))
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   const href = (p: number) =>
     `/sales?${new URLSearchParams({ ...(from && { from }), ...(to && { to }), ...(source && { source }), page: String(p) })}`
 
@@ -93,10 +93,12 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Date (UTC)</TableHead>
+              <TableHead>#</TableHead>
+              <TableHead>Date</TableHead>
               <TableHead>Source</TableHead>
               <TableHead>Items</TableHead>
               <TableHead className="text-right">Units</TableHead>
+              <TableHead className="text-right">Total</TableHead>
               <TableHead>By</TableHead>
               <TableHead className="text-right">
                 <span className="sr-only">Actions</span>
@@ -106,6 +108,15 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
           <TableBody>
             {items.map((s) => (
               <TableRow key={s.id} className={s.voidedAt ? "text-muted-foreground line-through" : undefined}>
+                <TableCell className="tabular-nums">
+                  {s.receiptNumber ? (
+                    <Link href={`/receipt/${s.id}`} target="_blank" className="underline-offset-4 hover:underline" title="Open the receipt">
+                      {s.receiptNumber}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums">{dateTime.format(new Date(s.soldAt))}</TableCell>
                 <TableCell>
                   <Badge variant={s.source === "app" ? "secondary" : "outline"}>{s.source === "app" ? "App" : "Imported"}</Badge>
@@ -114,6 +125,15 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
                   <ItemsSummary items={s.items} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatQty(s.totalUnits)}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatMoney(s.total ?? importedTotal(s.items), pharmacy.currency)}
+                  {s.taxTotal ? <div className="text-xs text-muted-foreground">tax {formatMoney(s.taxTotal, pharmacy.currency)}</div> : null}
+                  {s.returns.length > 0 && (
+                    <div className="text-xs text-amber-700 dark:text-amber-400">
+                      returned {formatMoney(s.returns.reduce((sum, r) => sum + r.refundAmount, 0), pharmacy.currency)}
+                    </div>
+                  )}
+                </TableCell>
                 <TableCell className="text-muted-foreground">{s.userName ?? "—"}</TableCell>
                 <TableCell className="text-right">
                   {s.voidedAt ? (
@@ -121,7 +141,12 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
                       Voided
                     </Badge>
                   ) : (
-                    s.source === "app" && pharmacy.role === "owner" && <VoidSaleDialog saleId={s.id} />
+                    s.source === "app" && (
+                      <div className="flex justify-end gap-1">
+                        <ReturnSaleDialog saleId={s.id} items={s.items} refundMethods={pharmacy.paymentMethods} />
+                        {pharmacy.role === "owner" && s.returns.length === 0 && <VoidSaleDialog saleId={s.id} />}
+                      </div>
+                    )
                   )}
                 </TableCell>
               </TableRow>
@@ -141,6 +166,12 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
       )}
     </div>
   )
+}
+
+/** Imported history has line prices but no stored total; null when no line has a price. */
+function importedTotal(items: Sale["items"]) {
+  const priced = items.filter((i) => i.unitPrice != null)
+  return priced.length ? priced.reduce((s, i) => s + i.quantity * i.unitPrice!, 0) : null
 }
 
 /** "Doliprane × 2, Ibuprofen × 1, +6 more": an imported day can hold every medicine. */

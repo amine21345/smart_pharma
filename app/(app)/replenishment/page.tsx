@@ -11,6 +11,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { getCurrentPharmacy } from "@/lib/auth"
 import { listSuppliers } from "@/lib/purchase-orders"
 import { type Suggestion, listSuggestions } from "@/lib/replenishment"
 import { type Status, addDays, formatQty, today } from "@/lib/stock"
@@ -51,8 +52,8 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
   const sp = await searchParams
   const showAll = sp.all === "true"
   const showDismissed = sp.dismissed === "true"
-  const [suggestions, suppliers] = await Promise.all([listSuggestions(), listSuppliers()])
-  const now = today()
+  const [suggestions, suppliers, pharmacy] = await Promise.all([listSuggestions(), listSuppliers(), getCurrentPharmacy()])
+  const now = today(pharmacy.timezone)
   const rows = suggestions.filter((s) => (showAll || needsAction(s)) && (showDismissed || !s.dismissed))
   const hidden = suggestions.filter((s) => s.dismissed).length
 

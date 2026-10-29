@@ -5,7 +5,19 @@ import { api } from "./api"
 import { getSelectedPharmacyId, getToken } from "./session"
 
 export type Role = "owner" | "pharmacist" | "staff"
-export type Pharmacy = { id: string; name: string; address: string | null; expiryWarningDays: number; role: Role }
+export type Pharmacy = {
+  id: string
+  name: string
+  address: string | null
+  expiryWarningDays: number
+  currency: string // ISO 4217
+  timezone: string // IANA; "today" and day buckets follow it
+  taxId: string | null
+  receiptFooter: string | null
+  paymentMethods: string[] // accepted at the POS; "cash" is counted in the till
+  maxStaffDiscountPercent: number
+  role: Role
+}
 export type Me = {
   user: { id: string; email: string; fullName: string }
   pharmacies: Pharmacy[]

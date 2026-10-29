@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { type Alert, getAlerts, getMovements, getStats, getTopSellers } from "@/lib/dashboard"
 import { salesSummary } from "@/lib/sales"
-import { type Status, addDays, expiresIn, formatQty, today } from "@/lib/stock"
+import { type Status, addDays, expiresIn, formatMoney, formatQty, today } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Dashboard · SmartPharma" }
 
@@ -63,8 +63,9 @@ async function Header() {
 }
 
 async function Stats() {
-  const s = await getStats()
+  const [s, { currency }] = await Promise.all([getStats(), getCurrentPharmacy()])
   const value = s.inventoryValue
+  const sales = (p: { sales: number; units: number }) => `${formatQty(p.units)} units · ${p.sales} sale${p.sales === 1 ? "" : "s"}`
   return (
     <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <Stat icon={Pill} color="teal" label="Medicines" value={s.medicines} note={`${formatQty(s.unitsInStock)} units in stock`} href="/inventory" />
@@ -89,17 +90,24 @@ async function Stats() {
       <Stat
         icon={ShoppingCart}
         color="sky"
-        label="Units sold today"
-        value={s.salesToday.units}
-        note={`${s.salesToday.sales} sale${s.salesToday.sales === 1 ? "" : "s"}`}
+        label="Sales today"
+        value={formatMoney(s.salesToday.revenue, currency)}
+        note={sales(s.salesToday)}
         href="/sales"
       />
-      <Stat icon={ChartColumn} color="violet" label="Units sold, last 7 days" value={s.salesLast7Days.units} note={`${s.salesLast7Days.sales} sales`} href="/sales" />
+      <Stat
+        icon={ChartColumn}
+        color="violet"
+        label="Sales, last 7 days"
+        value={formatMoney(s.salesLast7Days.revenue, currency)}
+        note={sales(s.salesLast7Days)}
+        href="/sales"
+      />
       <Stat
         icon={Wallet}
         color="emerald"
         label="Stock value"
-        value={value.value}
+        value={formatMoney(value.value, currency)}
         note={value.batchesWithoutCost ? `${value.batchesWithoutCost} batch${value.batchesWithoutCost === 1 ? "" : "es"} without a unit cost not counted` : "at unit cost"}
       />
     </dl>
@@ -128,7 +136,7 @@ function Stat({
   icon: LucideIcon
   color: keyof typeof COLORS
   label: string
-  value: number
+  value: number | string // numbers are counts; money comes preformatted
   note: string
   alert?: boolean
   href?: string
@@ -142,7 +150,7 @@ function Stat({
         </span>
         <div className="min-w-0">
           <dt className="text-sm text-muted-foreground">{label}</dt>
-          <dd className={`text-2xl font-semibold tabular-nums ${alert ? tile.split(" ").slice(1).join(" ") : ""}`}>{formatQty(value)}</dd>
+          <dd className={`text-2xl font-semibold tabular-nums ${alert ? tile.split(" ").slice(1).join(" ") : ""}`}>{typeof value === "number" ? formatQty(value) : value}</dd>
           <dd className="text-xs text-muted-foreground">{note}</dd>
         </div>
       </CardContent>
@@ -215,7 +223,7 @@ function lastDays(now: string) {
 
 async function DailySales() {
   await connection() // today() must run per request, not in the prerendered shell
-  const now = today()
+  const now = today((await getCurrentPharmacy()).timezone)
   const sold = new Map((await salesSummary(undefined, "day", addDays(now, -DAYS + 1))).map((p) => [p.period, p.units]))
   return (
     <Card>
@@ -232,7 +240,7 @@ async function DailySales() {
 
 async function Movements() {
   const moves = new Map((await getMovements(DAYS)).map((m) => [m.date, m]))
-  const now = today()
+  const now = today((await getCurrentPharmacy()).timezone)
   return (
     <Card>
       <CardHeader>

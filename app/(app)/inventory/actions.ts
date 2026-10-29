@@ -26,12 +26,26 @@ function medicineValues(form: FormData) {
     minStock: text(form, "minStock"),
     leadTimeDays: text(form, "leadTimeDays"),
     safetyStock: text(form, "safetyStock"),
+    sellingPrice: text(form, "sellingPrice"),
+    taxRate: text(form, "taxRate"),
+    gtin: text(form, "gtin"),
+    prescriptionRequired: form.get("prescriptionRequired") === "on" ? "true" : "",
+    packSize: text(form, "packSize"),
+    sellBy: text(form, "sellBy"),
   }
 }
 
-/** Empty optional fields: omitted on create, null on update (so they can be cleared). */
-function medicineBody(v: ReturnType<typeof medicineValues>, empty: undefined | null) {
+/**
+ * Empty optional fields: omitted on create, null on update (so they can be cleared).
+ * Price and tax are sent only when the form shows them (not to staff, who can't set prices).
+ */
+function medicineBody(v: ReturnType<typeof medicineValues>, empty: undefined | null, priced: boolean) {
   return {
+    ...(priced && { sellingPrice: num(v.sellingPrice) ?? empty, taxRate: num(v.taxRate) }),
+    gtin: v.gtin || empty,
+    prescriptionRequired: v.prescriptionRequired === "true",
+    packSize: num(v.packSize),
+    sellBy: v.sellBy || undefined,
     name: v.name,
     genericName: v.genericName || empty,
     atcCode: v.atcCode || empty, // the backend rejects "" as an ATC code
@@ -51,7 +65,7 @@ export async function createMedicine(_: FormState, form: FormData): Promise<Form
   let id: string
   try {
     const path = `${await pharmacyPath()}/medicines`
-    id = (await api<{ id: string }>(path, { method: "POST", body: JSON.stringify(medicineBody(values, undefined)) })).id
+    id = (await api<{ id: string }>(path, { method: "POST", body: JSON.stringify(medicineBody(values, undefined, form.has("sellingPrice"))) })).id
   } catch (err) {
     return failure(err, values)
   }
@@ -61,7 +75,7 @@ export async function createMedicine(_: FormState, form: FormData): Promise<Form
 export async function updateMedicine(id: string, _: FormState, form: FormData): Promise<FormState> {
   const values = medicineValues(form)
   try {
-    await api(`${await pharmacyPath()}/medicines/${id}`, { method: "PATCH", body: JSON.stringify(medicineBody(values, null)) })
+    await api(`${await pharmacyPath()}/medicines/${id}`, { method: "PATCH", body: JSON.stringify(medicineBody(values, null, form.has("sellingPrice"))) })
   } catch (err) {
     return failure(err, values)
   }
@@ -138,4 +152,25 @@ export async function regenerateForecast(medicineId: string): Promise<FormState>
   }
   refresh()
   return result.error ? { error: FORECAST_ERRORS[result.error] } : { ok: true }
+}
+
+const MAX_ERRORS_SHOWN = 10
+
+/** Bulk price update. One step: the backend checks the whole file and changes nothing if any row is wrong. */
+export async function importPrices(_: FormState, form: FormData): Promise<FormState> {
+  const file = form.get("file")
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose a CSV file." }
+  const body = new FormData()
+  body.set("file", file)
+  try {
+    await api(`${await pharmacyPath()}/medicines/prices/import?dryRun=false`, { method: "POST", body })
+  } catch (err) {
+    const rows = (err instanceof ApiError && (err.body as { errors?: { row: number; message: string }[] })?.errors) || []
+    if (rows.length === 0) return failure(err)
+    const shown = rows.slice(0, MAX_ERRORS_SHOWN).map((e) => `Row ${e.row}: ${e.message}`)
+    if (rows.length > MAX_ERRORS_SHOWN) shown.push(`…and ${rows.length - MAX_ERRORS_SHOWN} more`)
+    return { error: [`No price was changed. Fix ${rows.length} row(s) and upload again:`, ...shown].join("\n") }
+  }
+  refresh()
+  return { ok: true }
 }

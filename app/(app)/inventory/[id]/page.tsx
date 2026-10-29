@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { getMedicine } from "@/lib/inventory"
-import { addDays, daysBetween, expiresIn, formatQty, medicineStatus, today } from "@/lib/stock"
+import { addDays, daysBetween, expiresIn, formatMoney, formatQty, medicineStatus, today } from "@/lib/stock"
 
 export default function MedicinePage({ params }: PageProps<"/inventory/[id]">) {
   return (
@@ -34,8 +34,9 @@ const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeSty
 async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">["params"] }) {
   const { id } = await params
   const [m, pharmacy] = await Promise.all([getMedicine(id), getCurrentPharmacy()])
-  const now = today()
-  const canManage = pharmacy.role !== "staff" // adjust + delete; the backend enforces this too
+  const now = today(pharmacy.timezone)
+  const canManage = pharmacy.role !== "staff" // adjust, delete, prices; the backend enforces this too
+  const money = (n: number | null | undefined) => formatMoney(n, pharmacy.currency)
 
   return (
     <>
@@ -44,14 +45,24 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
           <h1 className="text-2xl font-semibold">{m.name}</h1>
           <StatusBadges statuses={medicineStatus(m, pharmacy.expiryWarningDays, now)} />
           <div className="ml-auto flex gap-2">
-            <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock }]} defaultMedicineId={m.id} />
+            <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock, priced: m.sellingPrice != null }]} defaultMedicineId={m.id} />
             <ReceiveStockDialog medicineId={m.id} today={now} />
-            <MedicineDialog medicine={m} />
+            <MedicineDialog medicine={m} canPrice={canManage} />
             {canManage && <DeleteMedicineDialog medicine={m} />}
           </div>
         </div>
         <p className="text-muted-foreground">
-          {[m.genericName, m.strength, m.form, m.atcCode && `ATC ${m.atcCode}`].filter(Boolean).join(" · ") || "No details"}
+          {[
+            m.genericName,
+            m.strength,
+            m.form,
+            m.atcCode && `ATC ${m.atcCode}`,
+            m.gtin && `Barcode ${m.gtin}`,
+            m.packSize > 1 && `${m.packSize} units per pack, sold by ${m.sellBy}`,
+            m.prescriptionRequired && "Prescription required",
+          ]
+            .filter(Boolean)
+            .join(" · ") || "No details"}
         </p>
         <dl className="mt-2 flex flex-wrap gap-8">
           <Stat label="In stock" value={formatQty(m.stock)} />
@@ -59,7 +70,16 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
           <Stat label="Nearest expiry" value={m.nearestExpiry ?? "—"} />
           <Stat label="Lead time" value={`${m.leadTimeDays} days`} />
           <Stat label="Safety stock" value={m.safetyStock == null ? "Auto" : formatQty(Number(m.safetyStock))} />
+          <Stat label={m.packSize > 1 ? "Price per pack" : "Price"} value={m.sellingPrice == null ? "Not priced" : money(m.sellingPrice)} />
+          <Stat label="Tax" value={`${m.taxRate}%`} />
+          <Stat
+            label="Margin per unit (excl. tax)"
+            value={m.margin ? `${money(m.margin.amount)}${m.margin.percent == null ? "" : ` · ${m.margin.percent}%`}` : "—"}
+          />
         </dl>
+        {m.sellingPrice != null && !m.margin && (
+          <p className="text-sm text-muted-foreground">Margin shows once a batch is received with a unit cost.</p>
+        )}
       </div>
 
       <Suspense fallback={<Skeleton className="h-96 w-full" />}>
@@ -111,7 +131,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                         </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{formatQty(b.quantity)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{b.unitCost ?? "—"}</TableCell>
+                      <TableCell className="text-right tabular-nums">{b.unitCost == null ? "—" : money(Number(b.unitCost))}</TableCell>
                       <TableCell>{dateTime.format(new Date(b.receivedAt))}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-2">
@@ -122,6 +142,42 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                     </TableRow>
                   )
                 })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Price history</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {m.priceHistory.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No price set yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>When</TableHead>
+                  <TableHead className="text-right">Price</TableHead>
+                  <TableHead className="text-right">Tax</TableHead>
+                  <TableHead>By</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {m.priceHistory.map((c) => (
+                  <TableRow key={c.changedAt}>
+                    <TableCell>{dateTime.format(new Date(c.changedAt))}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {c.oldPrice === c.newPrice ? money(c.newPrice) : `${money(c.oldPrice)} → ${money(c.newPrice)}`}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {c.oldTaxRate === c.newTaxRate || c.oldTaxRate == null ? `${c.newTaxRate}%` : `${c.oldTaxRate}% → ${c.newTaxRate}%`}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{c.userName ?? "—"}</TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           )}

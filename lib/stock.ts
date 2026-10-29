@@ -10,8 +10,15 @@ export function addDays(date: string, days: number) {
   return new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10)
 }
 
-export function today() {
-  return new Date().toISOString().slice(0, 10)
+/** Today (YYYY-MM-DD) in the pharmacy's timezone; en-CA formats dates as ISO. */
+export function today(timeZone = "UTC") {
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date())
+}
+
+/** Money in the pharmacy's currency (TND shows millimes, IDR whole rupiah). Null = no price. */
+export function formatMoney(amount: number | null | undefined, currency: string) {
+  if (amount == null) return "—"
+  return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(amount)
 }
 
 export type Status = { label: string; tone: "red" | "amber" }

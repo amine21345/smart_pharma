@@ -28,6 +28,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <Link href="/inventory" className="hover:text-foreground">
               Inventory
             </Link>
+            <Link href="/pos" className="hover:text-foreground">
+              POS
+            </Link>
             <Link href="/sales" className="hover:text-foreground">
               Sales
             </Link>
