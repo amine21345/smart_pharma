@@ -1,0 +1,213 @@
+import type { Metadata } from "next"
+import Form from "next/form"
+import Link from "next/link"
+import { Suspense } from "react"
+import { refreshForecasts, restoreSuggestion } from "@/app/(app)/replenishment/actions"
+import { ActionButton } from "@/components/action-button"
+import { StatusBadges } from "@/components/inventory/status-badges"
+import { AcceptDialog, DismissDialog } from "@/components/replenishment/replenishment-dialogs"
+import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { listSuppliers } from "@/lib/purchase-orders"
+import { type Suggestion, listSuggestions } from "@/lib/replenishment"
+import { type Status, addDays, formatQty, today } from "@/lib/stock"
+
+export const metadata: Metadata = { title: "Replenishment · SmartPharma" }
+
+const COLUMNS = 8
+const longDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })
+
+export default function ReplenishmentPage({ searchParams }: PageProps<"/replenishment">) {
+  return (
+    <div className="flex flex-col gap-6 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Replenishment</h1>
+          <p className="text-muted-foreground">Suggestions from the latest saved forecasts. Nothing is ordered until you accept and send it.</p>
+        </div>
+        <ActionButton action={refreshForecasts} label="Refresh forecasts" pendingLabel="Refreshing…" />
+      </div>
+      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+        <Suggestions searchParams={searchParams} />
+      </Suspense>
+    </div>
+  )
+}
+
+/** Worth a look: something to order, or a flag. */
+const needsAction = (s: Suggestion) => s.suggestedQuantity > 0 || !!s.stockout || s.expiryRisk.length > 0
+
+function flags(s: Suggestion): Status[] {
+  const out: Status[] = []
+  if (s.stockout) out.push({ label: s.stockout.days === 0 ? "Out of stock" : `Runs out ${s.stockout.date}`, tone: "red" })
+  if (s.expiryRisk.length) out.push({ label: "Expiry risk", tone: "amber" })
+  return out
+}
+
+async function Suggestions({ searchParams }: { searchParams: PageProps<"/replenishment">["searchParams"] }) {
+  const sp = await searchParams
+  const showAll = sp.all === "true"
+  const showDismissed = sp.dismissed === "true"
+  const [suggestions, suppliers] = await Promise.all([listSuggestions(), listSuppliers()])
+  const now = today()
+  const rows = suggestions.filter((s) => (showAll || needsAction(s)) && (showDismissed || !s.dismissed))
+  const hidden = suggestions.filter((s) => s.dismissed).length
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Form action="/replenishment" className="flex flex-wrap items-center gap-4">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="all" value="true" defaultChecked={showAll} className="size-4" />
+          All medicines
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="dismissed" value="true" defaultChecked={showDismissed} className="size-4" />
+          Show dismissed{hidden > 0 && ` (${hidden})`}
+        </label>
+        <button type="submit" className={buttonVariants({ variant: "outline" })}>
+          Filter
+        </button>
+      </Form>
+
+      {rows.length === 0 ? (
+        <p className="py-12 text-center text-muted-foreground">
+          {suggestions.length === 0
+            ? "No medicines yet."
+            : "Nothing to reorder and no stockout or expiry risk. Tick “All medicines” to see everything."}
+        </p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Medicine</TableHead>
+              <TableHead className="text-right whitespace-normal">Stock now</TableHead>
+              <TableHead className="text-right whitespace-normal">Usable at arrival</TableHead>
+              <TableHead className="text-right whitespace-normal">On order</TableHead>
+              <TableHead className="text-right whitespace-normal">Forecast 7d</TableHead>
+              <TableHead className="text-right">Suggested</TableHead>
+              <TableHead>Flags</TableHead>
+              <TableHead className="text-right">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          {/* One <tbody> per medicine, so its "why" row opens right under it. */}
+          {rows.map((s) => (
+            <Collapsible key={s.medicineId} render={<tbody />}>
+              <TableRow className={s.dismissed ? "text-muted-foreground" : undefined}>
+                <TableCell className="min-w-48 whitespace-normal">
+                  <Link href={`/inventory/${s.medicineId}`} className="font-medium underline-offset-4 hover:underline">
+                    {s.medicineName}
+                  </Link>
+                  {s.atcCode && <div className="font-mono text-xs text-muted-foreground">{s.atcCode}</div>}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatQty(s.stockNow)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatQty(s.usableStock)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatQty(s.onOrder)}</TableCell>
+                <TableCell className="text-right tabular-nums">{s.forecast ? formatQty(s.forecast.units7) : "—"}</TableCell>
+                <TableCell className={`text-right font-semibold tabular-nums ${s.suggestedQuantity ? "" : "text-muted-foreground"}`}>
+                  {s.suggestedQuantity}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap gap-1">
+                    <StatusBadges statuses={flags(s)} />
+                    {s.dismissed && <Badge variant="outline">Dismissed</Badge>}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center justify-end gap-2">
+                    <CollapsibleTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}>Why?</CollapsibleTrigger>
+                    <AcceptDialog suggestion={s} suppliers={suppliers} />
+                    {s.dismissed ? (
+                      <ActionButton action={restoreSuggestion.bind(null, s.medicineId)} label="Restore" pendingLabel="Restoring…" />
+                    ) : (
+                      <DismissDialog suggestion={s} />
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+              <CollapsibleContent render={<tr className="border-b bg-muted/30" />}>
+                <TableCell colSpan={COLUMNS} className="whitespace-normal">
+                  <Why s={s} arrival={addDays(now, s.leadTimeDays)} />
+                </TableCell>
+              </CollapsibleContent>
+            </Collapsible>
+          ))}
+        </Table>
+      )}
+    </div>
+  )
+}
+
+/** Every input of the suggestion, and the formula with the numbers filled in. `arrival` = today + lead time. */
+function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
+  const n = formatQty
+  const f = s.forecast
+  return (
+    <div className="flex flex-col gap-3 py-2">
+      <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
+        <Line label="Lead time">{s.leadTimeDays} days (an order placed today arrives {arrival})</Line>
+        <Line label="Forecast">
+          {f ? (
+            <>
+              {f.method === "model" ? "Model" : "7-day average"}, generated {longDate(f.generatedAt)} from sales through{" "}
+              {longDate(f.historyEnd)}: {n(f.units7)} units in 7 days · {n(f.units14)} in 14 · {n(f.units30)} in 30
+            </>
+          ) : (
+            <span className="text-amber-700 dark:text-amber-400">No forecast. Use “Refresh forecasts”.</span>
+          )}
+        </Line>
+        <Line label="Lead demand">
+          {n(s.leadDemand)} units expected to sell in the next {s.leadTimeDays} days
+        </Line>
+        <Line label="Safety stock">
+          {n(s.safetyStock)} {s.safetyStockSource === "auto" ? "(auto: half of the 7-day forecast)" : "(set on the medicine)"}
+        </Line>
+        <Line label="Target">
+          lead demand + safety stock = {n(s.leadDemand)} + {n(s.safetyStock)} = {n(s.targetStock)}
+        </Line>
+        <Line label="Usable stock">
+          {n(s.usableStock)} in batches expiring after {arrival} ({n(s.stockNow)} usable today)
+        </Line>
+        <Line label="On order">{n(s.onOrder)} on draft and sent purchase orders</Line>
+        <Line label="Suggested">
+          <span className="font-mono">
+            max(0, ⌈{n(s.targetStock)} − {n(s.usableStock)} − {n(s.onOrder)}⌉) = {s.suggestedQuantity}
+          </span>
+        </Line>
+        {s.stockout && (
+          <Line label="Stockout">
+            <span className="text-destructive">
+              Usable stock runs out on {s.stockout.date}, in {s.stockout.days} day{s.stockout.days === 1 ? "" : "s"}
+            </span>
+          </Line>
+        )}
+      </dl>
+      {s.expiryRisk.length > 0 && (
+        <div>
+          <p className="font-medium text-amber-700 dark:text-amber-400">Likely to expire before they sell</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {s.expiryRisk.map((b) => (
+              <li key={b.batchId}>
+                Batch <span className="font-mono text-xs">{b.batchNumber}</span>, expires {b.expiryDate}: ≈ {n(b.unitsAtRisk)} of{" "}
+                {n(b.quantity)} units at risk
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Line({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{children}</dd>
+    </>
+  )
+}

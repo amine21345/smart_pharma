@@ -1,0 +1,84 @@
+import "server-only"
+import { notFound } from "next/navigation"
+import { ApiError, api } from "./api"
+import { getCurrentPharmacy } from "./auth"
+
+// Shapes returned by the backend's medicines/ and inventory/ modules.
+export type Medicine = {
+  id: string
+  name: string
+  genericName: string | null
+  atcCode: string | null
+  form: string | null
+  strength: string | null
+  minStock: number
+  leadTimeDays: number // supplier lead time, 1–90
+  safetyStock: number | null // null = auto (0.5 × 7-day forecast)
+  createdAt: string
+  stock: number // non-expired batches only
+  nearestExpiry: string | null // earliest batch still holding stock; may be in the past
+}
+export type Batch = {
+  id: string
+  batchNumber: string
+  expiryDate: string
+  quantity: number
+  unitCost: string | null
+  receivedAt: string
+  expired: boolean
+}
+export type MovementType = "receive" | "sale" | "adjust" | "return" | "expire"
+export type Movement = {
+  id: string
+  type: MovementType
+  quantity: number // signed: + into stock, - out
+  reason: string | null
+  createdAt: string
+  batchNumber: string
+}
+export type ExpiringBatch = {
+  batchId: string
+  batchNumber: string
+  expiryDate: string
+  quantity: number
+  daysLeft: number
+  medicineId: string
+  medicineName: string
+}
+
+/** API path of the pharmacy the user is working in (validated against their memberships). */
+export async function pharmacyPath() {
+  return `/pharmacies/${(await getCurrentPharmacy()).id}`
+}
+
+export async function listMedicines(q: { search?: string; lowStock?: boolean; page?: number }) {
+  const params = new URLSearchParams()
+  if (q.search) params.set("search", q.search)
+  if (q.lowStock) params.set("lowStock", "true")
+  params.set("page", String(q.page ?? 1))
+  return api<{ items: Medicine[]; total: number; page: number; pageSize: number }>(
+    `${await pharmacyPath()}/medicines?${params}`
+  )
+}
+
+/** Every medicine, for pickers. ponytail: fetches all pages (capped at 1000 medicines); switch to a search-as-you-type combobox if pharmacies outgrow that. */
+export async function listAllMedicines() {
+  const first = await listMedicines({ page: 1 })
+  const pages = Math.min(Math.ceil(first.total / first.pageSize), 50)
+  const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => listMedicines({ page: i + 2 })))
+  return [first, ...rest].flatMap((r) => r.items)
+}
+
+export async function getMedicine(id: string) {
+  try {
+    return await api<Medicine & { batches: Batch[]; movements: Movement[] }>(`${await pharmacyPath()}/medicines/${id}`)
+  } catch (err) {
+    // 404 = not in this pharmacy (or deleted); 400 = not a valid id
+    if (err instanceof ApiError && (err.status === 404 || err.status === 400)) notFound()
+    throw err
+  }
+}
+
+export async function getExpiring(days: number) {
+  return api<ExpiringBatch[]>(`${await pharmacyPath()}/alerts/expiring?days=${days}`)
+}

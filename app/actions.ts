@@ -1,0 +1,88 @@
+"use server"
+
+import { refresh } from "next/cache"
+import { redirect } from "next/navigation"
+import type { FormState as DialogState } from "@/components/form-dialog"
+import { ApiError, api } from "@/lib/api"
+import { getCurrentPharmacy, getMe } from "@/lib/auth"
+import { clearSession, setSelectedPharmacyId, setSession } from "@/lib/session"
+
+export type FormState = { error?: string; values?: Record<string, string> } | undefined
+
+const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim()
+
+export async function login(_: FormState, form: FormData): Promise<FormState> {
+  const email = field(form, "email")
+  try {
+    const { accessToken } = await api<{ accessToken: string }>("/auth/login", {
+      method: "POST",
+      auth: false,
+      body: JSON.stringify({ email, password: String(form.get("password") ?? "") }),
+    })
+    await setSession(accessToken)
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 401 ? "Wrong email or password." : err.message, values: { email } }
+  }
+  redirect("/")
+}
+
+export async function register(_: FormState, form: FormData): Promise<FormState> {
+  const values = {
+    fullName: field(form, "fullName"),
+    email: field(form, "email"),
+    pharmacyName: field(form, "pharmacyName"),
+    pharmacyAddress: field(form, "pharmacyAddress"),
+  }
+  try {
+    const { accessToken, pharmacy } = await api<{ accessToken: string; pharmacy: { id: string } }>(
+      "/auth/register",
+      {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({
+          ...values,
+          pharmacyAddress: values.pharmacyAddress || undefined,
+          password: String(form.get("password") ?? ""),
+        }),
+      }
+    )
+    await setSession(accessToken)
+    await setSelectedPharmacyId(pharmacy.id)
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 409 ? "An account with this email already exists." : err.message, values }
+  }
+  redirect("/")
+}
+
+export async function logout() {
+  await clearSession()
+  redirect("/login")
+}
+
+export async function selectPharmacy(form: FormData) {
+  const id = field(form, "pharmacyId")
+  const { pharmacies } = await getMe() // re-check on the server: only the user's own pharmacies
+  if (pharmacies.some((p) => p.id === id)) await setSelectedPharmacyId(id)
+}
+
+/** Owner only; the backend returns 403 for other roles. */
+export async function updatePharmacy(_: DialogState, form: FormData): Promise<DialogState> {
+  const values = {
+    name: field(form, "name"),
+    address: field(form, "address"),
+    expiryWarningDays: field(form, "expiryWarningDays"),
+  }
+  try {
+    await api(`/pharmacies/${(await getCurrentPharmacy()).id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name: values.name, address: values.address || null, expiryWarningDays: Number(values.expiryWarningDays) }),
+    })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 403 ? "Only an owner can change pharmacy settings." : err.message, values }
+  }
+  refresh()
+  return { ok: true }
+}

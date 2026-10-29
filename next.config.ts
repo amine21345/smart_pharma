@@ -1,8 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  output: "standalone", // small Docker image: .next/standalone/server.js
   experimental: {
+    serverActions: { bodySizeLimit: "5mb" }, // = the backend's CSV import limit
     agentFeedback: true,
   },
   cacheComponents: true,

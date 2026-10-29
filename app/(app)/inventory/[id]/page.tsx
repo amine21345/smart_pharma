@@ -1,0 +1,192 @@
+import Link from "next/link"
+import { Suspense } from "react"
+import { ForecastCard } from "@/components/forecast/forecast-card"
+import { DeleteMedicineDialog, MedicineDialog } from "@/components/inventory/medicine-dialogs"
+import { StatusBadges } from "@/components/inventory/status-badges"
+import { BatchDialog, ReceiveStockDialog } from "@/components/inventory/stock-dialogs"
+import { SalesChart } from "@/components/sales/sales-chart"
+import { NewSaleDialog } from "@/components/sales/sales-dialogs"
+import { ApiError } from "@/lib/api"
+import { salesSummary } from "@/lib/sales"
+import { Badge } from "@/components/ui/badge"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { getCurrentPharmacy } from "@/lib/auth"
+import { getMedicine } from "@/lib/inventory"
+import { addDays, daysBetween, expiresIn, formatQty, medicineStatus, today } from "@/lib/stock"
+
+export default function MedicinePage({ params }: PageProps<"/inventory/[id]">) {
+  return (
+    <div className="flex flex-col gap-6 py-6">
+      <Link href="/inventory" className="text-sm text-muted-foreground hover:underline">
+        ← Inventory
+      </Link>
+      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+        <MedicineDetail params={params} />
+      </Suspense>
+    </div>
+  )
+}
+
+const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
+
+async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">["params"] }) {
+  const { id } = await params
+  const [m, pharmacy] = await Promise.all([getMedicine(id), getCurrentPharmacy()])
+  const now = today()
+  const canManage = pharmacy.role !== "staff" // adjust + delete; the backend enforces this too
+
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold">{m.name}</h1>
+          <StatusBadges statuses={medicineStatus(m, pharmacy.expiryWarningDays, now)} />
+          <div className="ml-auto flex gap-2">
+            <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock }]} defaultMedicineId={m.id} />
+            <ReceiveStockDialog medicineId={m.id} today={now} />
+            <MedicineDialog medicine={m} />
+            {canManage && <DeleteMedicineDialog medicine={m} />}
+          </div>
+        </div>
+        <p className="text-muted-foreground">
+          {[m.genericName, m.strength, m.form, m.atcCode && `ATC ${m.atcCode}`].filter(Boolean).join(" · ") || "No details"}
+        </p>
+        <dl className="mt-2 flex flex-wrap gap-8">
+          <Stat label="In stock" value={formatQty(m.stock)} />
+          <Stat label="Minimum" value={String(m.minStock)} />
+          <Stat label="Nearest expiry" value={m.nearestExpiry ?? "—"} />
+          <Stat label="Lead time" value={`${m.leadTimeDays} days`} />
+          <Stat label="Safety stock" value={m.safetyStock == null ? "Auto" : formatQty(Number(m.safetyStock))} />
+        </dl>
+      </div>
+
+      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+        <ForecastCard medicineId={m.id} now={now} />
+      </Suspense>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Units sold per week, last 12 months</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+            <WeeklySales medicineId={m.id} from={addDays(now, -365)} />
+          </Suspense>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Batches</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {m.batches.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No batches yet. Use “Receive stock” to add one.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Batch</TableHead>
+                  <TableHead>Expiry</TableHead>
+                  <TableHead className="text-right">Quantity</TableHead>
+                  <TableHead className="text-right">Unit cost</TableHead>
+                  <TableHead>Received</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {m.batches.map((b) => {
+                  const days = daysBetween(now, b.expiryDate)
+                  return (
+                    <TableRow key={b.id} className={b.quantity === 0 ? "text-muted-foreground" : undefined}>
+                      <TableCell className="font-mono text-xs">{b.batchNumber}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2 tabular-nums">
+                          {b.expiryDate}
+                          {b.quantity > 0 && (b.expired || days <= pharmacy.expiryWarningDays) && (
+                            <StatusBadges statuses={[expiresIn(b.expired ? -1 : days)]} />
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{formatQty(b.quantity)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{b.unitCost ?? "—"}</TableCell>
+                      <TableCell>{dateTime.format(new Date(b.receivedAt))}</TableCell>
+                      <TableCell>
+                        <div className="flex justify-end gap-2">
+                          {canManage && <BatchDialog kind="adjust" batch={b} />}
+                          <BatchDialog kind="return" batch={b} />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Recent movements</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {m.movements.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No stock movements yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>When</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Batch</TableHead>
+                  <TableHead className="text-right">Quantity</TableHead>
+                  <TableHead>Reason</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {m.movements.map((mv) => (
+                  <TableRow key={mv.id}>
+                    <TableCell>{dateTime.format(new Date(mv.createdAt))}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{mv.type}</Badge>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{mv.batchNumber}</TableCell>
+                    <TableCell className={`text-right tabular-nums ${mv.quantity < 0 ? "text-destructive" : ""}`}>
+                      {mv.quantity > 0 ? "+" : ""}
+                      {formatQty(mv.quantity)}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{mv.reason ?? "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  )
+}
+
+async function WeeklySales({ medicineId, from }: { medicineId: string; from: string }) {
+  let data
+  try {
+    data = await salesSummary(medicineId, "week", from)
+  } catch (err) {
+    if (err instanceof ApiError) return <p className="text-sm text-muted-foreground">Sales history is unavailable right now.</p>
+    throw err
+  }
+  if (data.length === 0) return <p className="text-sm text-muted-foreground">No sales in the last 12 months.</p>
+  return <SalesChart data={data} color="var(--chart-2)" />
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
+    </div>
+  )
+}
