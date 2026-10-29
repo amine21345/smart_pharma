@@ -1,3 +1,6 @@
+import { eq } from 'drizzle-orm';
+import { DB, type Db } from '../src/db/db.module.js';
+import { users } from '../src/db/schema.js';
 import { createTestApp, PASSWORD as password } from './helpers.js';
 
 describe('Auth & pharmacy access (e2e)', () => {
@@ -10,6 +13,12 @@ describe('Auth & pharmacy access (e2e)', () => {
   it('rejects requests without a valid token', async () => {
     await t.api().get('/auth/me').expect(401);
     await t.api('not-a-jwt').get('/auth/me').expect(401);
+  });
+
+  it("treats a valid token for a deleted user as logged out (401, not 404)", async () => {
+    const gone = await t.register('deleted-user');
+    await t.app.get<Db>(DB).delete(users).where(eq(users.id, gone.userId));
+    await t.api(gone.token).get('/auth/me').expect(401);
   });
 
   it('register → login → me, and never leaks the password hash', async () => {

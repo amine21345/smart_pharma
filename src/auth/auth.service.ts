@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { Transactions } from '../db/db.module.js';
@@ -47,7 +47,10 @@ export class AuthService {
 
   async me(userId: string) {
     const [user, memberships] = await Promise.all([
-      this.users.getById(userId),
+      // A valid token whose user was deleted is a dead session (401 -> login), not a missing resource (404)
+      this.users.getById(userId).catch((err: unknown) => {
+        throw err instanceof NotFoundException ? new UnauthorizedException('Session no longer valid') : err;
+      }),
       this.pharmacies.listForUser(userId),
     ]);
     return { user, pharmacies: memberships.map(({ pharmacy, role }) => ({ ...pharmacy, role })) };
