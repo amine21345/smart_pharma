@@ -2,7 +2,7 @@
  * Demo data: `pnpm db:seed`. Rebuilds ONLY the pharmacies named DEMO_NAME and BRANCH_NAME and the organization
  * DEMO_ORG that groups them (phase 15), in one transaction.
  * Env: SEED_OWNER_EMAIL (required, an already-registered user: owner of both + org_admin), SEED_PASSWORD (optional:
- * creates pharmacist@demo.local (both pharmacies), staff@demo.local and orgviewer@demo.local (org_viewer + branch staff)),
+ * creates owner@demo.local (owner of both + org_admin), pharmacist@demo.local (both pharmacies), staff@demo.local and orgviewer@demo.local (org_viewer + branch staff)),
  * SEED_SALES_CSV (default ../ml-service/data/salesdaily.csv).
  */
 import { randomUUID } from 'node:crypto';
@@ -201,6 +201,7 @@ async function main() {
         if (process.env.SEED_PASSWORD) {
           const passwordHash = await argon2.hash(process.env.SEED_PASSWORD);
           const roles = {
+            'owner@demo.local': 'owner', // a known-password owner for demos and browser tests
             'pharmacist@demo.local': 'pharmacist',
             'staff@demo.local': 'staff',
           } as const;
@@ -223,8 +224,8 @@ async function main() {
               .filter(
                 (u) =>
                   loc.name === DEMO_NAME ||
-                  roles[u.email as keyof typeof roles] === 'pharmacist',
-              ) // the branch: pharmacist only
+                  roles[u.email as keyof typeof roles] !== 'staff',
+              ) // the branch: owner and pharmacist only
               .map((u) => ({
                 pharmacyId: pharmacy.id,
                 userId: u.id,
@@ -371,6 +372,12 @@ async function main() {
         const viewer = await tx.query.users.findFirst({
           where: eq(users.email, 'orgviewer@demo.local'),
         });
+        const demoOwner = await tx.query.users.findFirst({
+          where: eq(users.email, 'owner@demo.local'),
+        });
+        await tx
+          .insert(organizationMembers)
+          .values({ organizationId: org.id, userId: demoOwner!.id, role: 'org_admin' });
         await tx
           .insert(organizationMembers)
           .values({

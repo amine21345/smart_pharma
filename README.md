@@ -72,8 +72,10 @@ $env:SEED_PASSWORD='demo-pass-2026'; pnpm db:seed
 | Account | Role | Password |
 |---------|------|----------|
 | `SEED_OWNER_EMAIL` | owner | the one you registered with |
-| `pharmacist@demo.local` | pharmacist | `SEED_PASSWORD` |
-| `staff@demo.local` | staff | `SEED_PASSWORD` |
+| `owner@demo.local` | owner of both demo locations, org admin of "Demo Group" | `SEED_PASSWORD` |
+| `pharmacist@demo.local` | pharmacist (both locations) | `SEED_PASSWORD` |
+| `staff@demo.local` | staff (Demo Pharmacy) | `SEED_PASSWORD` |
+| `orgviewer@demo.local` | org viewer (+ staff at Demo Branch) | `SEED_PASSWORD` |
 
 The seed does not call ml-service; forecasts are made later from each medicine's page (the app keeps working when ml-service is down; the forecast card just reports it). `pnpm db:seed:indonesia` adds a second, larger demo pharmacy (needs `../ml-service/data/indonesia/sales.sql` and a running ml-service, ~2.5 min).
 
