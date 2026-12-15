@@ -4,12 +4,14 @@ import { Minus, Plus, X } from "lucide-react"
 import Link from "next/link"
 import { useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react"
 import { checkout } from "@/app/(app)/pos/actions"
+import { CameraScan, isGsKey } from "@/components/scan-input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { GS, parseGs1, sameGtin, scanGtin } from "@/lib/gs1"
 import { type Discount, PricingError, priceSale } from "@/lib/pricing"
 import { formatMoney, formatQty } from "@/lib/stock"
 
@@ -103,7 +105,7 @@ export function Checkout({
 
   const q = query.trim().toLowerCase()
   const matches = q
-    ? medicines.filter((m) => m.gtin === q || m.name.toLowerCase().includes(q) || m.genericName?.toLowerCase().includes(q)).slice(0, MAX_MATCHES)
+    ? medicines.filter((m) => sameGtin(m.gtin, q) || m.name.toLowerCase().includes(q) || m.genericName?.toLowerCase().includes(q)).slice(0, MAX_MATCHES)
     : []
 
   const setLines = (fn: (lines: Line[]) => Line[]) => setCart((c) => ({ ...c, lines: fn(c.lines) }))
@@ -128,14 +130,29 @@ export function Checkout({
     setLines((ls) => [...ls, { medicineId: m.id, quantity: Math.min(step(m), m.stock) }])
   }
 
+  // A plain barcode or a pack's DataMatrix (its GTIN); FEFO picks the batch, so batch and expiry are not used here.
+  const byCode = (raw: string) => {
+    const gtin = scanGtin(raw)
+    return medicines.find((m) => sameGtin(m.gtin, gtin))
+  }
+
   // Scanners type the barcode and press Enter: an exact barcode wins, otherwise the first match.
   function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (isGsKey(e)) {
+      e.preventDefault()
+      return setQuery((v) => v + GS)
+    }
     if (e.key !== "Enter") return
     e.preventDefault()
-    const exact = medicines.find((m) => m.gtin === query.trim())
-    const pick = exact ?? matches[0]
+    const pick = byCode(query) ?? (parseGs1(query) ? undefined : matches[0])
     if (pick) add(pick)
-    else if (q) setNotice({ error: `Nothing matches "${query.trim()}"` })
+    else if (q) setNotice({ error: `Nothing matches "${scanGtin(query)}"` })
+  }
+
+  function onCamera(raw: string) {
+    const pick = byCode(raw)
+    if (pick) add(pick)
+    else setNotice({ error: `No medicine has the barcode ${scanGtin(raw)}` })
   }
 
   let priced: ReturnType<typeof priceSale> | null = null
@@ -203,16 +220,19 @@ export function Checkout({
     <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
       <div className="flex flex-col gap-4">
         <div className="relative">
-          <Input
-            ref={search}
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKey}
-            placeholder="Scan a barcode or type a name, then Enter"
-            aria-label="Scan or search"
-            className="h-12 text-base"
-          />
+          <div className="flex gap-2">
+            <Input
+              ref={search}
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onSearchKey}
+              placeholder="Scan a barcode or type a name, then Enter"
+              aria-label="Scan or search"
+              className="h-12 text-base"
+            />
+            <CameraScan onScan={onCamera} />
+          </div>
           {matches.length > 0 && (
             <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border bg-popover shadow-md">
               {matches.map((m) => (

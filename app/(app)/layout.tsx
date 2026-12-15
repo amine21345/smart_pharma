@@ -2,6 +2,7 @@ import { Pill } from "lucide-react"
 import Link from "next/link"
 import { Suspense } from "react"
 import { logout } from "@/app/actions"
+import { AlertsBell } from "@/components/alerts-bell"
 import { PharmacySwitcher } from "@/components/pharmacy-switcher"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -84,7 +85,16 @@ async function AccountBar() {
   const [{ user, pharmacies }, current] = await Promise.all([getMe(), getCurrentPharmacy()])
   return (
     <div className="ml-auto flex items-center gap-3">
+      <Suspense fallback={null}>
+        <AlertsBell />
+      </Suspense>
       <PharmacySwitcher pharmacies={pharmacies} currentId={current.id} />
+      {/* ponytail: the seeds name demo pharmacies "... (example data)"; no is_demo column needed */}
+      {current.name.includes("(example data)") && (
+        <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">
+          Example data
+        </Badge>
+      )}
       <Badge variant="secondary">{current.role}</Badge>
       <span className="hidden text-sm text-muted-foreground sm:inline">{user.fullName}</span>
       <form action={logout}>

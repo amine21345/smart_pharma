@@ -16,6 +16,7 @@ type MedicineFields = {
   minStock: number
   leadTimeDays: number
   safetyStock: number | null
+  shelfLifeDays: number
   sellingPrice: number | null
   taxRate: number
   gtin: string | null
@@ -47,6 +48,7 @@ export function MedicineDialog({ medicine, canPrice }: { medicine?: MedicineFiel
           minStock: String(medicine?.minStock ?? 0),
           leadTimeDays: String(medicine?.leadTimeDays ?? 7),
           safetyStock: medicine?.safetyStock == null ? "" : String(medicine.safetyStock),
+          shelfLifeDays: String(medicine?.shelfLifeDays ?? 730),
           sellingPrice: medicine?.sellingPrice == null ? "" : String(medicine.sellingPrice),
           taxRate: String(medicine?.taxRate ?? 0),
           gtin: medicine?.gtin ?? "",
@@ -145,6 +147,11 @@ export function MedicineDialog({ medicine, canPrice }: { medicine?: MedicineFiel
                 <FieldDescription>Empty = half of the 7-day forecast.</FieldDescription>
               </Field>
             </div>
+            <Field>
+              <FieldLabel htmlFor={`${id}-shelfLifeDays`}>Typical shelf life (days)</FieldLabel>
+              <Input id={`${id}-shelfLifeDays`} name="shelfLifeDays" type="number" required min={1} max={3650} step={1} defaultValue={v.shelfLifeDays} className="max-w-40" />
+              <FieldDescription>An assumption: reorder suggestions never exceed what the forecast sells in this time.</FieldDescription>
+            </Field>
           </>
         )
       }}

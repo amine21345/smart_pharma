@@ -1,13 +1,15 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useId, useRef, useState, useTransition } from "react"
 import { closeCount, countLine, createCount } from "@/app/(app)/inventory/counts/actions"
 import { FormDialog } from "@/components/form-dialog"
+import { CameraScan, isGsKey } from "@/components/scan-input"
 import { Badge } from "@/components/ui/badge"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import type { CountLine } from "@/lib/stock-counts"
+import { GS, parseGs1, sameGtin } from "@/lib/gs1"
 import { formatQty } from "@/lib/stock"
 
 const SCOPES = {
@@ -117,8 +119,9 @@ export function CloseCountDialog({
 }
 
 /**
- * The counting screen. The search box filters by medicine, batch number or barcode, so a scanner
- * (types the GTIN + Enter) narrows the list to that medicine's batches.
+ * The counting screen. The search box filters by medicine, batch number or barcode: a plain barcode
+ * narrows the list to that medicine's batches, a pack's DataMatrix (GTIN + batch + expiry) selects
+ * its batch and focuses its count.
  */
 export function CountLines({
   countId,
@@ -133,22 +136,63 @@ export function CountLines({
   revealed: boolean
   money: Record<string, string> // preformatted difference values by line id (currency is server-side)
 }) {
+  const id = useId()
+  const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
+  // A DataMatrix scan selects the batch it names (and focuses its count), or says why it can't.
+  const [scan, setScan] = useState<{ lineIds: string[]; focus?: string; note: string; error?: boolean }>()
   const q = query.trim().toLowerCase()
-  const shown = q
-    ? lines.filter(
-        (l) => l.medicineName.toLowerCase().includes(q) || l.batchNumber.toLowerCase().includes(q) || l.gtin === q,
-      )
-    : lines
+  const shown = scan
+    ? lines.filter((l) => scan.lineIds.includes(l.id))
+    : q
+      ? lines.filter((l) => l.medicineName.toLowerCase().includes(q) || l.batchNumber.toLowerCase().includes(q) || sameGtin(l.gtin, q))
+      : lines
+
+  useEffect(() => {
+    if (scan?.focus) document.getElementById(`${id}-${scan.focus}`)?.focus()
+  }, [id, scan])
+
+  function onScan(raw: string) {
+    const s = parseGs1(raw)
+    if (!s?.gtin) return false // a plain barcode or a search: the filter above handles it
+    const product = lines.filter((l) => sameGtin(l.gtin, s.gtin))
+    const sameBatch = product.filter((l) => !!s.batch && l.batchNumber.trim().toLowerCase() === s.batch.trim().toLowerCase())
+    const hit = sameBatch.find((l) => l.expiryDate === s.expiry) ?? sameBatch[0]
+    const read = `batch ${s.batch ?? "?"}, exp. ${s.expiry ?? "?"}`
+    setQuery("")
+    if (hit) setScan({ lineIds: [hit.id], focus: hit.id, note: `Scanned ${read}. Enter the units you count.` })
+    else if (product.length)
+      setScan({ lineIds: product.map((l) => l.id), note: `${read} of ${product[0].medicineName} isn’t in this count. If it’s on the shelf, receive or adjust it after the count.`, error: true })
+    else setScan({ lineIds: [], note: `No batch in this count has the GTIN ${s.gtin} (${read}).`, error: true })
+    return true
+  }
+
   return (
     <div className="flex flex-col gap-3">
-      <Input
-        placeholder="Scan a barcode, or search medicine or batch"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        autoFocus
-        className="max-w-md"
-      />
+      <div className="flex max-w-md gap-2">
+        <Input
+          ref={search}
+          placeholder="Scan a pack, or search medicine or batch"
+          value={query}
+          onChange={(e) => {
+            setScan(undefined)
+            setQuery(e.target.value)
+          }}
+          onKeyDown={(e) => {
+            if (isGsKey(e)) {
+              e.preventDefault()
+              setQuery((v) => v + GS)
+            } else if (e.key === "Enter" && onScan(query)) e.preventDefault()
+          }}
+          autoFocus
+        />
+        <CameraScan
+          onScan={(raw) => {
+            if (!onScan(raw)) setQuery(raw.trim())
+          }}
+        />
+      </div>
+      {scan && <p className={scan.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{scan.note}</p>}
       <ul className="divide-y rounded-lg border">
         {shown.map((l) => (
           <li key={l.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
@@ -181,20 +225,20 @@ export function CountLines({
               </div>
             )}
             {open ? (
-              <LineInput countId={countId} line={l} />
+              <LineInput countId={countId} line={l} inputId={`${id}-${l.id}`} onEnter={() => search.current?.focus()} />
             ) : (
               <span className="w-28 text-right tabular-nums">{l.counted == null ? "—" : formatQty(l.counted)}</span>
             )}
           </li>
         ))}
-        {shown.length === 0 && <li className="p-3 text-sm text-muted-foreground">Nothing matches “{query}”.</li>}
+        {shown.length === 0 && !scan && <li className="p-3 text-sm text-muted-foreground">Nothing matches “{query}”.</li>}
       </ul>
     </div>
   )
 }
 
 /** Saves on Enter or when leaving the field. Empty + save = clear for a recount. */
-function LineInput({ countId, line }: { countId: string; line: CountLine }) {
+function LineInput({ countId, line, inputId, onEnter }: { countId: string; line: CountLine; inputId: string; onEnter: () => void }) {
   const saved = line.counted == null ? "" : String(line.counted)
   const [value, setValue] = useState(saved)
   const [error, setError] = useState<string>()
@@ -208,6 +252,7 @@ function LineInput({ countId, line }: { countId: string; line: CountLine }) {
       <div className="flex items-center gap-2">
         {line.counted != null && !pending && value === saved && <span className="text-xs text-muted-foreground">✓ counted</span>}
         <Input
+          id={inputId}
           type="number"
           inputMode="decimal"
           min={0}
@@ -218,7 +263,11 @@ function LineInput({ countId, line }: { countId: string; line: CountLine }) {
           disabled={pending}
           onChange={(e) => setValue(e.target.value)}
           onBlur={save}
-          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return
+            e.preventDefault()
+            onEnter() // back to the scan box for the next pack; leaving the field saves
+          }}
         />
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}

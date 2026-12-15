@@ -2,19 +2,25 @@
 
 import {
   createSupplier,
+  createSupplierProduct,
   deleteOrder,
   deleteSupplier,
+  deleteSupplierProduct,
   receiveOrder,
   removeItem,
   sendOrder,
   updateItem,
   updateOrder,
   updateSupplier,
+  updateSupplierProduct,
 } from "@/app/(app)/purchase-orders/actions"
 import { FormDialog } from "@/components/form-dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatQty } from "@/lib/stock"
 
 type Supplier = { id: string; name: string; phone: string | null; email: string | null }
@@ -64,7 +70,7 @@ export function DeleteSupplierDialog({ supplier }: { supplier: { id: string; nam
       triggerVariant="ghost"
       triggerSize="sm"
       title={`Delete ${supplier.name}?`}
-      description="Only possible while no purchase order uses this supplier."
+      description="Only possible while no purchase order uses this supplier. Its product list goes too."
       submitLabel="Delete"
       submitVariant="destructive"
       action={() => deleteSupplier(supplier.id)}
@@ -247,6 +253,184 @@ export function ReceiveOrderDialog({ orderId, items, today }: { orderId: string;
           })}
         </div>
       )}
+    </FormDialog>
+  )
+}
+
+type Product = {
+  id: string
+  medicineId: string
+  medicineName: string
+  unitPrice: number
+  leadTimeDays: number
+  minOrderQuantity: number
+  packSize: number
+  active: boolean
+}
+
+/**
+ * A supplier's catalog: what it sells, at what price and terms. Replenishment uses the active rows
+ * (lead time, pack size, minimum order) and compares suppliers by price. Edits happen in nested dialogs.
+ */
+export function SupplierProductsDialog({
+  supplier,
+  products,
+  medicines,
+  canManage,
+}: {
+  supplier: { id: string; name: string }
+  products: Product[]
+  medicines: { id: string; name: string }[]
+  canManage: boolean
+}) {
+  const listed = new Set(products.map((p) => p.medicineId))
+  const addable = medicines.filter((m) => !listed.has(m.id))
+  return (
+    <Dialog>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>Products ({products.length})</DialogTrigger>
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{supplier.name}: products and prices</DialogTitle>
+          <DialogDescription>
+            Price per unit. Orders are rounded up to whole packs and to the minimum order. The promised lead time is used until 3
+            orders from this supplier have been received, then the measured one.
+          </DialogDescription>
+        </DialogHeader>
+        {products.length === 0 ? (
+          <p className="text-muted-foreground">No products yet.</p>
+        ) : (
+          <div className="max-h-[60vh] overflow-y-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Medicine</TableHead>
+                  <TableHead className="text-right">Unit price</TableHead>
+                  <TableHead className="text-right">Lead time</TableHead>
+                  <TableHead className="text-right">Pack</TableHead>
+                  <TableHead className="text-right">Min. order</TableHead>
+                  {canManage && (
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  )}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {products.map((p) => (
+                  <TableRow key={p.id} className={p.active ? undefined : "text-muted-foreground"}>
+                    <TableCell className="font-medium">
+                      {p.medicineName}
+                      {!p.active && <span className="ml-2 text-xs font-normal">(inactive)</span>}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{p.unitPrice.toFixed(3)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{p.leadTimeDays} d</TableCell>
+                    <TableCell className="text-right tabular-nums">{p.packSize}</TableCell>
+                    <TableCell className="text-right tabular-nums">{p.minOrderQuantity}</TableCell>
+                    {canManage && (
+                      <TableCell>
+                        <div className="flex justify-end gap-2">
+                          <ProductDialog supplierId={supplier.id} product={p} />
+                          <FormDialog
+                            trigger="Remove"
+                            triggerVariant="ghost"
+                            triggerSize="sm"
+                            title={`Remove ${p.medicineName} from ${supplier.name}?`}
+                            submitLabel="Remove"
+                            submitVariant="destructive"
+                            action={() => deleteSupplierProduct(supplier.id, p.id)}
+                          />
+                        </div>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        {canManage && (
+          <div>
+            <ProductDialog supplierId={supplier.id} medicines={addable} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Add a catalog row (pick the medicine), or edit one when `product` is given. */
+function ProductDialog({
+  supplierId,
+  product,
+  medicines = [],
+}: {
+  supplierId: string
+  product?: Product
+  medicines?: { id: string; name: string }[]
+}) {
+  const editing = !!product
+  return (
+    <FormDialog
+      trigger={editing ? "Edit" : "Add product"}
+      triggerVariant="outline"
+      triggerSize="sm"
+      disabled={!editing && medicines.length === 0}
+      title={editing ? `Edit ${product.medicineName}` : "Add product"}
+      submitLabel={editing ? "Save changes" : "Add product"}
+      action={editing ? updateSupplierProduct.bind(null, supplierId, product.id) : createSupplierProduct.bind(null, supplierId)}
+    >
+      {({ id, values }) => {
+        const v = values ?? {
+          medicineId: "",
+          unitPrice: product ? String(product.unitPrice) : "",
+          leadTimeDays: String(product?.leadTimeDays ?? 7),
+          minOrderQuantity: String(product?.minOrderQuantity ?? 1),
+          packSize: String(product?.packSize ?? 1),
+          active: product && !product.active ? "" : "true",
+        }
+        return (
+          <>
+            {!editing && (
+              <Field>
+                <FieldLabel htmlFor={`${id}-medicineId`}>Medicine</FieldLabel>
+                <NativeSelect id={`${id}-medicineId`} name="medicineId" required defaultValue={v.medicineId} className="w-full">
+                  <NativeSelectOption value="" disabled>
+                    Choose a medicine
+                  </NativeSelectOption>
+                  {medicines.map((m) => (
+                    <NativeSelectOption key={m.id} value={m.id}>
+                      {m.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor={`${id}-unitPrice`}>Unit price</FieldLabel>
+                <Input id={`${id}-unitPrice`} name="unitPrice" type="number" required min={0} step={0.001} defaultValue={v.unitPrice} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-leadTimeDays`}>Promised lead time (days)</FieldLabel>
+                <Input id={`${id}-leadTimeDays`} name="leadTimeDays" type="number" required min={1} max={90} step={1} defaultValue={v.leadTimeDays} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-packSize`}>Pack size (units)</FieldLabel>
+                <Input id={`${id}-packSize`} name="packSize" type="number" required min={1} step={1} defaultValue={v.packSize} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-minOrderQuantity`}>Minimum order (units)</FieldLabel>
+                <Input id={`${id}-minOrderQuantity`} name="minOrderQuantity" type="number" required min={1} step={1} defaultValue={v.minOrderQuantity} />
+              </Field>
+            </div>
+            <Field orientation="horizontal">
+              <input id={`${id}-active`} type="checkbox" name="active" defaultChecked={v.active === "true"} className="size-4" />
+              <FieldLabel htmlFor={`${id}-active`}>Active</FieldLabel>
+            </Field>
+            <FieldDescription>Inactive products are kept, but replenishment doesn’t offer them.</FieldDescription>
+          </>
+        )
+      }}
     </FormDialog>
   )
 }

@@ -3,12 +3,17 @@ import { CalendarClock, ChartColumn, type LucideIcon, PackageX, Pill, ShoppingCa
 import Link from "next/link"
 import { connection } from "next/server"
 import { Suspense } from "react"
+import { runAnomalyCheck } from "@/app/actions"
+import { ActionButton } from "@/components/action-button"
+import { ResolveAnomalyDialog } from "@/components/dashboard/anomaly-dialog"
 import { MovementsChart, TopSellersChart } from "@/components/dashboard/charts"
+import { JobRunsCard } from "@/components/dashboard/job-runs-card"
 import { PharmacySettingsDialog } from "@/components/dashboard/pharmacy-settings-dialog"
 import { StatusBadges } from "@/components/inventory/status-badges"
 import { SalesChart } from "@/components/sales/sales-chart"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ANOMALY_LABELS, getAnomalies } from "@/lib/anomalies"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { type Alert, getAlerts, getMovements, getStats, getTopSellers } from "@/lib/dashboard"
 import { salesSummary } from "@/lib/sales"
@@ -27,6 +32,12 @@ export default function DashboardPage() {
       </Suspense>
       <Suspense fallback={<Skeleton className="h-52 w-full" />}>
         <Stats />
+      </Suspense>
+      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+        <WorthChecking />
+      </Suspense>
+      <Suspense fallback={null}>
+        <JobRunsCard />
       </Suspense>
       <div className="grid gap-6 lg:grid-cols-2">
         <Suspense fallback={<Skeleton className="h-80 w-full" />}>
@@ -163,6 +174,7 @@ function alertStatus(a: Alert): Status {
   if (a.type === "out_of_stock") return { label: "Out of stock", tone: "red" }
   if (a.type === "low_stock") return { label: "Low stock", tone: "amber" }
   if (a.type === "recalled") return { label: "Recalled", tone: "red" }
+  if (a.type === "late_order") return { label: "Order late", tone: "amber" }
   return expiresIn(a.type === "expired" ? -1 : (a.days ?? 0))
 }
 
@@ -178,13 +190,21 @@ async function Alerts() {
         {alerts.length > 0 && (
           <ul className="flex flex-col gap-3 text-sm">
             {alerts.slice(0, MAX_ALERTS).map((a) => (
-              <li key={`${a.type}-${a.batchId ?? a.medicineId}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <li key={`${a.type}-${a.orderId ?? ""}-${a.batchId ?? a.medicineId}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <StatusBadges statuses={[alertStatus(a)]} />
                 <Link href={`/inventory/${a.medicineId}`} className="font-medium underline-offset-4 hover:underline">
                   {a.medicineName}
                 </Link>
                 <span className="text-muted-foreground">
-                  {a.type === "recalled"
+                  {a.type === "late_order" ? (
+                    <>
+                      {formatQty(a.quantity ?? 0)} units on{" "}
+                      <Link href={`/purchase-orders/${a.orderId}`} className="underline underline-offset-4">
+                        order #{a.orderId?.slice(0, 8)}
+                      </Link>
+                      {a.supplierName && ` from ${a.supplierName}`} · expected {a.expectedDate}, {a.days} day{a.days === 1 ? "" : "s"} late
+                    </>
+                  ) : a.type === "recalled"
                     ? `batch ${a.batchNumber} · ${formatQty(a.quantity ?? 0)} units to write off or return${a.recallNote ? ` · ${a.recallNote}` : ""}`
                     : a.batchId
                     ? `batch ${a.batchNumber} · ${formatQty(a.quantity ?? 0)} units · ${a.expiryDate}`
@@ -200,6 +220,55 @@ async function Alerts() {
           </p>
         )}
       </CardContent>
+    </Card>
+  )
+}
+
+async function WorthChecking() {
+  const [open, pharmacy] = await Promise.all([getAnomalies({ status: "open" }), getCurrentPharmacy()])
+  const canResolve = pharmacy.role !== "staff" // the backend enforces this too
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Worth checking</CardTitle>
+        <CardDescription>
+          {open.length ? `${open.length} unusual day${open.length === 1 ? "" : "s"} in sales or stock. ` : "Nothing unusual found. "}
+          A prompt to take a look, not proof that anything is wrong.
+        </CardDescription>
+        {canResolve && (
+          <CardAction>
+            <ActionButton action={runAnomalyCheck} label="Run check" pendingLabel="Checking…" />
+          </CardAction>
+        )}
+      </CardHeader>
+      {open.length > 0 && (
+        <CardContent>
+          <ul className="flex flex-col gap-3 text-sm">
+            {open.slice(0, MAX_ALERTS).map((a) => (
+              <li key={a.id} className="flex flex-wrap items-start gap-x-2 gap-y-1">
+                <StatusBadges statuses={[{ label: ANOMALY_LABELS[a.type], tone: "amber" }]} />
+                {a.medicineId ? (
+                  <Link href={`/inventory/${a.medicineId}`} className="font-medium underline-offset-4 hover:underline">
+                    {a.medicineName}
+                  </Link>
+                ) : (
+                  <span className="font-medium">Whole pharmacy</span>
+                )}
+                <span className="tabular-nums text-muted-foreground">{a.date}</span>
+                {canResolve && (
+                  <span className="ml-auto">
+                    <ResolveAnomalyDialog
+                      anomaly={{ id: a.id, title: `${ANOMALY_LABELS[a.type]} · ${a.medicineName ?? "Whole pharmacy"} · ${a.date}`, reason: a.details.reason }}
+                    />
+                  </span>
+                )}
+                <p className="w-full text-muted-foreground">{a.details.reason}</p>
+              </li>
+            ))}
+          </ul>
+          {open.length > MAX_ALERTS && <p className="mt-3 text-sm text-muted-foreground">and {open.length - MAX_ALERTS} older ones</p>}
+        </CardContent>
+      )}
     </Card>
   )
 }

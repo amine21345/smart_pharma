@@ -2,13 +2,15 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { Suspense } from "react"
 import { OrderStatusBadge } from "@/components/purchase-orders/order-status-badge"
-import { DeleteSupplierDialog, SupplierDialog } from "@/components/purchase-orders/purchase-order-dialogs"
+import { DeleteSupplierDialog, SupplierDialog, SupplierProductsDialog } from "@/components/purchase-orders/purchase-order-dialogs"
+import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
-import { PO_STATUSES, type PurchaseOrderStatus, listPurchaseOrders, listSuppliers } from "@/lib/purchase-orders"
+import { listAllMedicines } from "@/lib/inventory"
+import { PO_STATUSES, type PurchaseOrderStatus, listPurchaseOrders, listSupplierProducts, listSuppliers } from "@/lib/purchase-orders"
 import { formatQty } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Purchase orders · SmartPharma" }
@@ -72,6 +74,7 @@ async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-ord
               <TableHead className="text-right">Units</TableHead>
               <TableHead>Created</TableHead>
               <TableHead>Sent</TableHead>
+              {status !== "draft" && <TableHead>Expected</TableHead>}
               <TableHead>Received</TableHead>
               <TableHead>Status</TableHead>
             </TableRow>
@@ -90,9 +93,17 @@ async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-ord
                 <TableCell className="text-right tabular-nums">{formatQty(o.totalUnits)}</TableCell>
                 <TableCell className="tabular-nums">{when(o.createdAt)}</TableCell>
                 <TableCell className="tabular-nums">{when(o.sentAt)}</TableCell>
+                {status !== "draft" && <TableCell className="tabular-nums">{when(o.expectedAt)}</TableCell>}
                 <TableCell className="tabular-nums">{when(o.receivedAt)}</TableCell>
                 <TableCell>
-                  <OrderStatusBadge status={o.status} />
+                  <div className="flex flex-wrap gap-1">
+                    <OrderStatusBadge status={o.status} />
+                    {o.late && (
+                      <Badge variant="destructive">
+                        Late
+                      </Badge>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
@@ -106,11 +117,20 @@ async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-ord
 async function Suppliers() {
   const [suppliers, pharmacy] = await Promise.all([listSuppliers(), getCurrentPharmacy()])
   const canManage = pharmacy.role !== "staff" // the backend enforces this too
+  // ponytail: one catalog request per supplier; a pharmacy has a handful
+  const [catalogs, medicines] = await Promise.all([
+    Promise.all(suppliers.map((s) => listSupplierProducts(s.id))),
+    canManage ? listAllMedicines() : [],
+  ])
   return (
     <Card>
       <CardHeader>
         <CardTitle>Suppliers</CardTitle>
-        <CardDescription>Who you order from. Pick one on a draft order, or when accepting a suggestion.</CardDescription>
+        <CardDescription>
+          Who you order from, their prices and how reliably they deliver. Lead time = days from sent to received; on time =
+          received by the expected day. Predicting delays needs about 50 received orders per supplier, so until then
+          replenishment uses the measured median (from 3 received orders), else the promised lead time.
+        </CardDescription>
         {canManage && (
           <CardAction>
             <SupplierDialog />
@@ -127,27 +147,34 @@ async function Suppliers() {
                 <TableHead>Name</TableHead>
                 <TableHead>Phone</TableHead>
                 <TableHead>Email</TableHead>
-                {canManage && (
-                  <TableHead className="text-right">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                )}
+                <TableHead className="text-right whitespace-normal">Orders received</TableHead>
+                <TableHead className="text-right whitespace-normal">Median lead time</TableHead>
+                <TableHead className="text-right">On time</TableHead>
+                <TableHead className="text-right">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {suppliers.map((s) => (
+              {suppliers.map((s, i) => (
                 <TableRow key={s.id}>
                   <TableCell className="font-medium">{s.name}</TableCell>
                   <TableCell className="text-muted-foreground">{s.phone ?? "—"}</TableCell>
                   <TableCell className="text-muted-foreground">{s.email ?? "—"}</TableCell>
-                  {canManage && (
-                    <TableCell>
-                      <div className="flex justify-end gap-2">
-                        <SupplierDialog supplier={s} />
-                        <DeleteSupplierDialog supplier={s} />
-                      </div>
-                    </TableCell>
-                  )}
+                  <TableCell className="text-right tabular-nums">{s.ordersReceived}</TableCell>
+                  <TableCell className="text-right tabular-nums">{s.medianLeadDays == null ? "—" : `${formatQty(s.medianLeadDays)} d`}</TableCell>
+                  <TableCell className="text-right tabular-nums">{s.onTimeRate == null ? "—" : `${Math.round(s.onTimeRate * 100)}%`}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-2">
+                      <SupplierProductsDialog supplier={s} products={catalogs[i]} medicines={medicines} canManage={canManage} />
+                      {canManage && (
+                        <>
+                          <SupplierDialog supplier={s} />
+                          <DeleteSupplierDialog supplier={s} />
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

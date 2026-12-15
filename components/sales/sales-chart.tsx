@@ -1,21 +1,26 @@
 "use client"
 
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts"
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { compactQty } from "@/lib/stock"
 
 
 const shortDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
 
-/** Units sold per day or week, from GET /sales/summary (it omits empty periods; fill them first if gaps matter). */
+/**
+ * Units sold per day or week, from GET /sales/summary (it omits empty periods; fill them first if gaps matter).
+ * `marks`: period → "worth checking" reasons; those bars turn amber and the tooltip says why.
+ */
 export function SalesChart({
   data,
   groupBy = "week",
   color = "var(--chart-1)",
+  marks,
 }: {
   data: { period: string; units: number }[]
   groupBy?: "day" | "week"
   color?: string
+  marks?: Record<string, string[]>
 }) {
   const config = { units: { label: "Units sold", color } } satisfies ChartConfig
   return (
@@ -32,10 +37,23 @@ export function SalesChart({
         <YAxis tickLine={false} axisLine={false} width={40} tickFormatter={compactQty} />
         <ChartTooltip
           content={
-            <ChartTooltipContent labelFormatter={(d) => (groupBy === "week" ? `Week of ${shortDate(String(d))}` : shortDate(String(d)))} />
+            <ChartTooltipContent
+              labelFormatter={(d) => (
+                <>
+                  {groupBy === "week" ? `Week of ${shortDate(String(d))}` : shortDate(String(d))}
+                  {marks?.[String(d)]?.map((reason) => (
+                    <p key={reason} className="max-w-72 font-normal text-amber-700 dark:text-amber-400">
+                      {reason}
+                    </p>
+                  ))}
+                </>
+              )}
+            />
           }
         />
-        <Bar dataKey="units" fill="var(--color-units)" radius={3} />
+        <Bar dataKey="units" fill="var(--color-units)" radius={3}>
+          {marks && data.map((d) => <Cell key={d.period} fill={marks[d.period] ? "var(--chart-4)" : "var(--color-units)"} />)}
+        </Bar>
       </BarChart>
     </ChartContainer>
   )

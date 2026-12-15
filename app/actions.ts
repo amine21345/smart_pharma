@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache"
 import { redirect } from "next/navigation"
+import type { ActionResult } from "@/components/action-button"
 import type { FormState as DialogState } from "@/components/form-dialog"
 import { ApiError, api } from "@/lib/api"
 import { getCurrentPharmacy, getMe } from "@/lib/auth"
@@ -104,4 +105,59 @@ export async function updatePharmacy(_: DialogState, form: FormData): Promise<Di
   }
   refresh()
   return { ok: true }
+}
+
+const ROLE_ERROR = "Your role can't do this. Ask an owner or pharmacist."
+
+/** Owner/pharmacist: runs the "worth checking" rules over the last 90 days. Already-flagged days stay as they are. */
+export async function runAnomalyCheck(): Promise<ActionResult> {
+  let result: { flagged: number; created: number }
+  try {
+    result = await api(`/pharmacies/${(await getCurrentPharmacy()).id}/anomalies/detect`, { method: "POST", body: "{}" })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 403 ? ROLE_ERROR : err.message }
+  }
+  refresh()
+  return { message: result.created ? `${result.created} new to check` : "Nothing new" }
+}
+
+/** Owner/pharmacist: checked (with a note on what was found) or dismissed. */
+export async function resolveAnomaly(id: string, _: DialogState, form: FormData): Promise<DialogState> {
+  const values = { status: field(form, "status"), note: field(form, "note") }
+  if (values.status === "checked" && !values.note) return { error: "Add a short note on what you found.", values }
+  try {
+    await api(`/pharmacies/${(await getCurrentPharmacy()).id}/anomalies/${id}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ status: values.status, note: values.note || undefined }),
+    })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 403 ? ROLE_ERROR : err.message, values }
+  }
+  refresh()
+  return { ok: true }
+}
+
+/** Owner: the nightly jobs (forecasts, anomaly check, live accuracy) for this pharmacy, now. */
+export async function runNightlyJobs(): Promise<ActionResult> {
+  let runs: { status: string }[]
+  try {
+    runs = await api(`/pharmacies/${(await getCurrentPharmacy()).id}/jobs/run`, { method: "POST" })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.status === 403 ? "Only owners can run the nightly jobs." : err.message }
+  }
+  refresh()
+  const failed = runs.filter((r) => r.status === "failed").length
+  return failed ? { error: `${failed} of ${runs.length} failed, see below` } : { message: "All done" }
+}
+
+/** The member opened the alerts: the critical ones they were shown stop counting as new. */
+export async function markAlertsSeen(keys: string[]) {
+  await api(`/pharmacies/${(await getCurrentPharmacy()).id}/notifications/seen`, {
+    method: "POST",
+    body: JSON.stringify({ keys }),
+  })
+  refresh()
 }

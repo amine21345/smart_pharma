@@ -20,7 +20,7 @@ pnpm build    # production build; also the type-check (no separate tsc script)
 pnpm lint     # eslint (next core-web-vitals + typescript)
 ```
 
-There is no test runner set up yet.
+There is no test framework. `pnpm test` runs `node --test lib/gs1.test.mjs` (GS1 DataMatrix + delivery CSV parsing; Node 24 runs the `.ts` directly, so those lib files have no imports).
 
 Env: `API_URL` (default `http://localhost:3001/api`) is read at runtime on the server; no `NEXT_PUBLIC_` vars, since the browser never calls the API. Docker: `docker run -e API_URL=http://<backend>:3001/api ...`.
 

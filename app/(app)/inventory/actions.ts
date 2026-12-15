@@ -26,6 +26,7 @@ function medicineValues(form: FormData) {
     minStock: text(form, "minStock"),
     leadTimeDays: text(form, "leadTimeDays"),
     safetyStock: text(form, "safetyStock"),
+    shelfLifeDays: text(form, "shelfLifeDays"),
     sellingPrice: text(form, "sellingPrice"),
     taxRate: text(form, "taxRate"),
     gtin: text(form, "gtin"),
@@ -54,6 +55,7 @@ function medicineBody(v: ReturnType<typeof medicineValues>, empty: undefined | n
     minStock: num(v.minStock),
     leadTimeDays: num(v.leadTimeDays),
     safetyStock: num(v.safetyStock) ?? empty, // empty = auto
+    shelfLifeDays: num(v.shelfLifeDays),
   }
 }
 

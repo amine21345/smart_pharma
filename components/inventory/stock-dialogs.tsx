@@ -9,12 +9,30 @@ import {
   writeOffExpired,
 } from "@/app/(app)/inventory/actions"
 import { FormDialog } from "@/components/form-dialog"
+import { type ScanResult, ScanField, setField } from "@/components/scan-input"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { parseGs1, sameGtin } from "@/lib/gs1"
 import { MOVEMENT_CATEGORIES, formatQty } from "@/lib/stock"
 
-export function ReceiveStockDialog({ medicineId, today }: { medicineId: string; today: string }) {
+/** A DataMatrix scan fills batch and expiry; `suffix` picks the line in multi-line forms (`:itemId` in PO receive). */
+export function fillFromScan(raw: string, form: HTMLFormElement, gtin: string | null | undefined, today: string, suffix = ""): ScanResult {
+  const s = parseGs1(raw)
+  if (!s) {
+    return sameGtin(gtin, raw.trim())
+      ? { ok: "Right product, but a plain barcode has no batch or expiry: type them, or scan the DataMatrix." }
+      : { error: "Not a DataMatrix of this product. Scan the square code on the pack." }
+  }
+  if (gtin && s.gtin && !sameGtin(gtin, s.gtin)) return { error: `This pack is another product (GTIN ${s.gtin}).` }
+  setField(form, `batchNumber${suffix}`, s.batch)
+  setField(form, `expiryDate${suffix}`, s.expiry)
+  const read = `batch ${s.batch ?? "not in the code"}, expiry ${s.expiry ?? "not in the code"}`
+  if (s.expiry && s.expiry < today) return { error: `This pack expired on ${s.expiry} (${read}).` }
+  return { ok: `Filled ${read}. Check them, then the quantity.` }
+}
+
+export function ReceiveStockDialog({ medicineId, gtin, today }: { medicineId: string; gtin?: string | null; today: string }) {
   return (
     <FormDialog
       trigger="Receive stock"
@@ -25,6 +43,7 @@ export function ReceiveStockDialog({ medicineId, today }: { medicineId: string; 
     >
       {({ id, values: v }) => (
         <>
+          <ScanField id={id} onScan={(raw, form) => fillFromScan(raw, form, gtin, today)} description="Fills batch and expiry. Or type them below." />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor={`${id}-batchNumber`}>Batch number</FieldLabel>

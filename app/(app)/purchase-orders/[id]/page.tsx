@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { Suspense } from "react"
 import { OrderStatusBadge } from "@/components/purchase-orders/order-status-badge"
+import { ReceiveDeliveryDialog } from "@/components/purchase-orders/receive-delivery-dialog"
 import {
   DeleteOrderDialog,
   EditItemDialog,
@@ -13,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
+import { listAllMedicines } from "@/lib/inventory"
 import { getPurchaseOrder, listSuppliers } from "@/lib/purchase-orders"
 import { formatQty, today } from "@/lib/stock"
 
@@ -53,7 +55,17 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 <DeleteOrderDialog orderId={o.id} />
               </>
             )}
-            {o.status === "sent" && <ReceiveOrderDialog orderId={o.id} items={o.items} today={today(pharmacy.timezone)} />}
+            {o.status === "sent" && (
+              <>
+                <ReceiveDeliveryDialog
+                  orderId={o.id}
+                  // order items carry no barcode: scans and delivery files are matched on the medicine's GTIN
+                  items={await withGtin(o.items)}
+                  today={today(pharmacy.timezone)}
+                />
+                <ReceiveOrderDialog orderId={o.id} items={o.items} today={today(pharmacy.timezone)} />
+              </>
+            )}
           </div>
         </div>
         {o.note && <p className="text-muted-foreground">{o.note}</p>}
@@ -62,6 +74,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
           <Stat label="Units" value={formatQty(o.totalUnits)} />
           <Stat label="Created" value={when(o.createdAt)} />
           <Stat label="Sent" value={when(o.sentAt)} />
+          {o.status !== "draft" && <Stat label={o.late ? "Expected (late)" : "Expected"} value={when(o.expectedAt)} />}
           <Stat label="Received" value={when(o.receivedAt)} />
         </dl>
       </div>
@@ -130,6 +143,11 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
       </Card>
     </>
   )
+}
+
+async function withGtin<T extends { medicineId: string }>(items: T[]) {
+  const gtin = new Map((await listAllMedicines()).map((m) => [m.id, m.gtin]))
+  return items.map((i) => ({ ...i, gtin: gtin.get(i.medicineId) ?? null }))
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

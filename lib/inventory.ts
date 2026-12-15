@@ -14,6 +14,7 @@ export type Medicine = {
   minStock: number
   leadTimeDays: number // supplier lead time, 1–90
   safetyStock: number | null // null = auto (0.5 × 7-day forecast)
+  shelfLifeDays: number // typical shelf life of a new delivery (assumption); caps reorder suggestions
   sellingPrice: number | null // per pack, tax included; null = not priced, can't be sold
   taxRate: number // percent
   gtin: string | null // barcode

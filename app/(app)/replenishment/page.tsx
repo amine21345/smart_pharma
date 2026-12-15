@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { listSuppliers } from "@/lib/purchase-orders"
 import { type Suggestion, listSuggestions } from "@/lib/replenishment"
@@ -152,10 +152,21 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
 function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
   const n = formatQty
   const f = s.forecast
+  const chosen = s.suppliers.find((o) => o.supplierId === s.supplierId)
+  const leadSource =
+    s.leadTimeSource === "measured"
+      ? `median of ${chosen?.supplierName}’s ${chosen?.ordersReceived} received orders`
+      : s.leadTimeSource === "promised"
+        ? `promised by ${chosen?.supplierName}`
+        : "set on the medicine"
+  const capped = s.shelfLifeCap !== null && s.neededQuantity > s.shelfLifeCap
+  const rounded = s.packSize > 1 || s.minOrderQuantity > 1
   return (
     <div className="flex flex-col gap-3 py-2">
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
-        <Line label="Lead time">{s.leadTimeDays} days (an order placed today arrives {arrival})</Line>
+        <Line label="Lead time">
+          {s.leadTimeDays} days, {leadSource} (an order placed today arrives {arrival})
+        </Line>
         <Line label="Forecast">
           {f ? (
             <>
@@ -179,10 +190,25 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
           {n(s.usableStock)} in batches expiring after {arrival} ({n(s.stockNow)} usable today)
         </Line>
         <Line label="On order">{n(s.onOrder)} on draft and sent purchase orders</Line>
-        <Line label="Suggested">
+        <Line label="Needed">
           <span className="font-mono">
-            max(0, ⌈{n(s.targetStock)} − {n(s.usableStock)} − {n(s.onOrder)}⌉) = {s.suggestedQuantity}
+            max(0, ⌈{n(s.targetStock)} − {n(s.usableStock)} − {n(s.onOrder)}⌉) = {s.neededQuantity}
           </span>
+        </Line>
+        <Line label="Shelf-life cap">
+          {s.shelfLifeCap === null
+            ? "none (no forecast)"
+            : `at most ${s.shelfLifeCap}: what the forecast sells in ${s.shelfLifeDays} days, the medicine’s typical shelf life${capped ? `, so ${s.neededQuantity} → ${s.shelfLifeCap}` : ""}`}
+        </Line>
+        <Line label="Suggested">
+          {rounded ? (
+            <>
+              {capped ? s.shelfLifeCap : s.neededQuantity} rounded up to whole packs of {s.packSize} and at least {s.minOrderQuantity} (
+              {chosen?.supplierName}) = <span className="font-semibold">{s.suggestedQuantity}</span>
+            </>
+          ) : (
+            <span className="font-semibold">{s.suggestedQuantity}</span>
+          )}
         </Line>
         {s.stockout && (
           <Line label="Stockout">
@@ -192,6 +218,48 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
           </Line>
         )}
       </dl>
+      {s.suppliers.length > 0 && (
+        <div>
+          <p className="font-medium">Suppliers</p>
+          <p className="text-muted-foreground">
+            Pre-selected: the cheapest that arrives before the stockout (the fastest when none does). Each quantity is recalculated with
+            that supplier’s lead time, pack size and minimum order.
+          </p>
+          <Table className="mt-1">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Supplier</TableHead>
+                <TableHead className="text-right">Unit price</TableHead>
+                <TableHead className="text-right">Lead time</TableHead>
+                <TableHead className="text-right">On time</TableHead>
+                <TableHead>In time?</TableHead>
+                <TableHead className="text-right">Quantity</TableHead>
+                <TableHead className="text-right">Cost</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {s.suppliers.map((o) => (
+                <TableRow key={o.supplierId} className={o.supplierId === s.supplierId ? "font-medium" : undefined}>
+                  <TableCell>
+                    {o.supplierName}
+                    {o.supplierId === s.supplierId && <Badge variant="outline" className="ml-2">Pre-selected</Badge>}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{o.unitPrice.toFixed(3)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {o.leadTimeDays} d <span className="text-xs font-normal text-muted-foreground">{o.leadTimeSource}</span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {o.onTimeRate == null ? "—" : `${Math.round(o.onTimeRate * 100)}% of ${o.ordersReceived}`}
+                  </TableCell>
+                  <TableCell>{s.stockout ? (o.arrivesBeforeStockout ? "Yes" : "No") : "—"}</TableCell>
+                  <TableCell className="text-right tabular-nums">{o.suggestedQuantity}</TableCell>
+                  <TableCell className="text-right tabular-nums">{(o.suggestedQuantity * o.unitPrice).toFixed(3)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
       {s.expiryRisk.length > 0 && (
         <div>
           <p className="font-medium text-amber-700 dark:text-amber-400">Likely to expire before they sell</p>

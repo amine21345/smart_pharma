@@ -51,6 +51,41 @@ export async function deleteSupplier(id: string): Promise<FormState> {
   return write(`/suppliers/${id}`, { method: "DELETE" })
 }
 
+// Supplier catalog (owner, pharmacist). Price per unit, quantities in units.
+
+function productBody(form: FormData) {
+  const values = {
+    medicineId: text(form, "medicineId"),
+    unitPrice: text(form, "unitPrice"),
+    leadTimeDays: text(form, "leadTimeDays"),
+    minOrderQuantity: text(form, "minOrderQuantity"),
+    packSize: text(form, "packSize"),
+    active: form.get("active") === "on" ? "true" : "",
+  }
+  const body = {
+    unitPrice: num(values.unitPrice),
+    leadTimeDays: num(values.leadTimeDays),
+    minOrderQuantity: num(values.minOrderQuantity),
+    packSize: num(values.packSize),
+    active: values.active === "true",
+  }
+  return { values, body }
+}
+
+export async function createSupplierProduct(supplierId: string, _: FormState, form: FormData): Promise<FormState> {
+  const { values, body } = productBody(form)
+  return write(`/suppliers/${supplierId}/products`, { method: "POST", body: JSON.stringify({ ...body, medicineId: values.medicineId }) }, values)
+}
+
+export async function updateSupplierProduct(supplierId: string, id: string, _: FormState, form: FormData): Promise<FormState> {
+  const { values, body } = productBody(form)
+  return write(`/suppliers/${supplierId}/products/${id}`, { method: "PATCH", body: JSON.stringify(body) }, values)
+}
+
+export async function deleteSupplierProduct(supplierId: string, id: string): Promise<FormState> {
+  return write(`/suppliers/${supplierId}/products/${id}`, { method: "DELETE" })
+}
+
 // Draft orders (any member)
 
 export async function updateOrder(id: string, _: FormState, form: FormData): Promise<FormState> {

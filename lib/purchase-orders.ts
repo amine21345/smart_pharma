@@ -4,7 +4,28 @@ import { ApiError, api } from "./api"
 import { pharmacyPath } from "./inventory"
 
 // Contract agreed with the backend's suppliers/ and purchase-orders/ modules (plans/phase-09-replenishment.md).
-export type Supplier = { id: string; name: string; phone: string | null; email: string | null }
+export type Supplier = {
+  id: string
+  name: string
+  phone: string | null
+  email: string | null
+  // measured over received orders (plans/phase-13): lead time = received day − sent day
+  ordersReceived: number
+  medianLeadDays: number | null
+  onTimeRate: number | null // 0–1, received by the expected day; null = no order with an expected date yet
+}
+/** One line of a supplier's catalog. Quantities are units, price is per unit. */
+export type SupplierProduct = {
+  id: string
+  supplierId: string
+  medicineId: string
+  medicineName: string
+  unitPrice: number
+  leadTimeDays: number // promised
+  minOrderQuantity: number
+  packSize: number
+  active: boolean
+}
 export type PurchaseOrderStatus = "draft" | "sent" | "received"
 export type PurchaseOrder = {
   id: string
@@ -16,7 +37,9 @@ export type PurchaseOrder = {
   totalUnits: number
   createdAt: string
   sentAt: string | null
+  expectedAt: string | null // sentAt + the longest promised lead time among its lines
   receivedAt: string | null
+  late: boolean // sent, and the expected day is over
 }
 export type PurchaseOrderItem = {
   id: string
@@ -34,6 +57,10 @@ export const PO_STATUSES: PurchaseOrderStatus[] = ["draft", "sent", "received"]
 
 export async function listSuppliers() {
   return api<Supplier[]>(`${await pharmacyPath()}/suppliers`)
+}
+
+export async function listSupplierProducts(supplierId: string) {
+  return api<SupplierProduct[]>(`${await pharmacyPath()}/suppliers/${supplierId}/products`)
 }
 
 export async function listPurchaseOrders(status: PurchaseOrderStatus) {

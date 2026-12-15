@@ -12,6 +12,7 @@ import {
 } from "@/components/inventory/stock-dialogs"
 import { SalesChart } from "@/components/sales/sales-chart"
 import { NewSaleDialog } from "@/components/sales/sales-dialogs"
+import { ANOMALY_LABELS, getAnomalies } from "@/lib/anomalies"
 import { ApiError } from "@/lib/api"
 import { salesSummary } from "@/lib/sales"
 import { Badge } from "@/components/ui/badge"
@@ -61,7 +62,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
           <StatusBadges statuses={medicineStatus(m, pharmacy.expiryWarningDays, now)} />
           <div className="ml-auto flex gap-2">
             <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock, priced: m.sellingPrice != null }]} defaultMedicineId={m.id} />
-            <ReceiveStockDialog medicineId={m.id} today={now} />
+            <ReceiveStockDialog medicineId={m.id} gtin={m.gtin} today={now} />
             <MedicineDialog medicine={m} canPrice={canManage} />
             {canManage && <DeleteMedicineDialog medicine={m} />}
           </div>
@@ -253,16 +254,30 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
   )
 }
 
+/** Monday of the date's week: the summary's week buckets start on Monday. */
+const weekOf = (date: string) => addDays(date, -((new Date(date).getUTCDay() + 6) % 7))
+
 async function WeeklySales({ medicineId, from }: { medicineId: string; from: string }) {
-  let data
+  let data, anomalies
   try {
-    data = await salesSummary(medicineId, "week", from)
+    ;[data, anomalies] = await Promise.all([salesSummary(medicineId, "week", from), getAnomalies({ medicineId, from })])
   } catch (err) {
     if (err instanceof ApiError) return <p className="text-sm text-muted-foreground">Sales history is unavailable right now.</p>
     throw err
   }
   if (data.length === 0) return <p className="text-sm text-muted-foreground">No sales in the last 12 months.</p>
-  return <SalesChart data={data} color="var(--chart-2)" />
+  // Days flagged "worth checking" (dismissed ones left out) mark their week.
+  const marks: Record<string, string[]> = {}
+  for (const a of anomalies.filter((a) => a.status !== "dismissed"))
+    (marks[weekOf(a.date)] ??= []).push(`${a.date} · ${ANOMALY_LABELS[a.type]}${a.status === "checked" ? " (checked)" : ""}: ${a.details.reason}`)
+  return (
+    <>
+      <SalesChart data={data} color="var(--chart-2)" marks={marks} />
+      {Object.keys(marks).length > 0 && (
+        <p className="mt-2 text-sm text-muted-foreground">Amber weeks have a day worth checking; hover a bar to see why.</p>
+      )}
+    </>
+  )
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
