@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import { isUniqueViolation, Transactions, type Tx } from '../db/db.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import type { Role } from '../pharmacies/pharmacies.repository.js';
@@ -66,6 +67,7 @@ export class MedicinesService {
     private readonly medicines: MedicinesRepository,
     private readonly inventory: InventoryService,
     private readonly transactions: Transactions,
+    private readonly audit: AuditService,
   ) {}
 
   async list(
@@ -133,6 +135,18 @@ export class MedicinesService {
             },
             tx,
           );
+          await this.audit.record(
+            {
+              pharmacyId,
+              userId: actor.userId,
+              action: 'medicine.price',
+              entity: 'medicine',
+              entityId: created.id,
+              before: null,
+              after: { name: created.name, sellingPrice: created.sellingPrice, taxRate: created.taxRate },
+            },
+            tx,
+          );
         }
         return created;
       })
@@ -183,15 +197,26 @@ export class MedicinesService {
   }
 
   /** Hard delete when unused; soft delete (hidden, history kept) once it has batches or sales. */
-  remove(pharmacyId: string, id: string) {
+  remove(pharmacyId: string, id: string, userId: string) {
     return this.transactions.run(async (tx) => {
-      if (!(await this.medicines.findById(pharmacyId, id, tx))) {
-        throw new NotFoundException('Medicine not found');
-      }
+      const medicine = await this.medicines.findById(pharmacyId, id, tx);
+      if (!medicine) throw new NotFoundException('Medicine not found');
       const soft = await this.medicines.hasHistory(id, tx);
       await (soft
         ? this.medicines.softDelete(id, tx)
         : this.medicines.hardDelete(id, tx));
+      await this.audit.record(
+        {
+          pharmacyId,
+          userId,
+          action: 'medicine.delete',
+          entity: 'medicine',
+          entityId: id,
+          before: { name: medicine.name, gtin: medicine.gtin, sellingPrice: medicine.sellingPrice },
+          after: { deleted: soft ? 'soft' : 'hard' },
+        },
+        tx,
+      );
       return { deleted: soft ? 'soft' : 'hard' };
     });
   }
@@ -223,6 +248,18 @@ export class MedicinesService {
           oldTaxRate: before.taxRate,
           newTaxRate: after.taxRate,
           userId: actor.userId,
+        },
+        tx,
+      );
+      await this.audit.record(
+        {
+          pharmacyId,
+          userId: actor.userId,
+          action: 'medicine.price',
+          entity: 'medicine',
+          entityId: id,
+          before: { sellingPrice: before.sellingPrice, taxRate: before.taxRate },
+          after: { name: after.name, sellingPrice: after.sellingPrice, taxRate: after.taxRate },
         },
         tx,
       );

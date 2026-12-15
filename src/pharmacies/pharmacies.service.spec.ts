@@ -1,3 +1,4 @@
+import type { AuditService } from '../audit/audit.service.js';
 import type { Transactions, Tx } from '../db/db.module.js';
 import type { UsersService } from '../users/users.service.js';
 import type { PharmaciesRepository } from './pharmacies.repository.js';
@@ -19,6 +20,7 @@ describe('PharmaciesService.createWithOwner', () => {
       repo as unknown as PharmaciesRepository,
       transactions as unknown as Transactions,
       {} as UsersService,
+      {} as AuditService,
     );
     return { repo, service };
   };

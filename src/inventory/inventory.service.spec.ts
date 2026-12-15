@@ -1,3 +1,4 @@
+import type { AuditService } from '../audit/audit.service.js';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Transactions, Tx } from '../db/db.module.js';
 import type { PharmaciesService } from '../pharmacies/pharmacies.service.js';
@@ -29,6 +30,7 @@ describe('InventoryService.move', () => {
       repo as unknown as InventoryRepository,
       transactions as unknown as Transactions,
       {} as PharmaciesService,
+      { record: vi.fn() } as unknown as AuditService,
     );
     const move = (type: NewMovement['type'], q: number) =>
       service.move({ pharmacyId: 'p1', batchId: 'b1', type, quantity: q });

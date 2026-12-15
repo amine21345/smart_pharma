@@ -101,7 +101,8 @@ export class MedicinesController {
   remove(
     @Param('pharmacyId') pharmacyId: string,
     @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: PharmacyRequest,
   ) {
-    return this.medicines.remove(pharmacyId, id);
+    return this.medicines.remove(pharmacyId, id, req.user.id);
   }
 }

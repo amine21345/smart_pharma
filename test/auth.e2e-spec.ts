@@ -1,3 +1,4 @@
+import { JwtService } from '@nestjs/jwt';
 import { eq } from 'drizzle-orm';
 import { DB, type Db } from '../src/db/db.module.js';
 import { users } from '../src/db/schema.js';
@@ -13,6 +14,13 @@ describe('Auth & pharmacy access (e2e)', () => {
   it('rejects requests without a valid token', async () => {
     await t.api().get('/auth/me').expect(401);
     await t.api('not-a-jwt').get('/auth/me').expect(401);
+  });
+
+  it('rejects an expired token', async () => {
+    const user = await t.register('expired-token');
+    const expired = await t.app.get(JwtService).signAsync({ sub: user.userId }, { expiresIn: -60 });
+    await t.api(expired).get('/auth/me').expect(401);
+    await t.api(user.token).get('/auth/me').expect(200); // same user, fresh token
   });
 
   it("treats a valid token for a deleted user as logged out (401, not 404)", async () => {

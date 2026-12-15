@@ -19,3 +19,15 @@ export class ForecastingController {
     return this.forecasting.regenerate(pharmacyId, id);
   }
 }
+
+/** Any member. { offline: ml-service evaluation | null, live: { days, horizons } }; see plans/phase-11-model-insights.md. */
+@Controller('pharmacies/:pharmacyId/model')
+@UseGuards(PharmacyAccessGuard)
+export class ModelController {
+  constructor(private readonly forecasting: ForecastingService) {}
+
+  @Get()
+  get(@Param('pharmacyId') pharmacyId: string) {
+    return this.forecasting.model(pharmacyId);
+  }
+}

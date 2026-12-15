@@ -4,7 +4,7 @@ import { DB, type Db, type Executor } from '../db/db.module.js';
 
 // Plain SQL aggregates (plans/phase-05): no extra tables, no caching.
 // Days are the pharmacy's own (pharmacies.timezone), via the SQL functions from migration 0010.
-// "Stock" = batches still usable (expiry_date >= today), same rule as batchIsUsable.
+// "Stock" = batches still usable (expiry_date >= today, not recalled), same rule as batchIsUsable.
 
 const n = (v: unknown) => Number(v ?? 0);
 const today = (p: string) => sql`pharmacy_today(${p})`;
@@ -15,7 +15,7 @@ const dayStart = (p: string, daysAgo: number | SQL = 0) =>
 /** Per non-deleted medicine: usable stock. Used by stats and alerts. */
 const medicineStock = (pharmacyId: string) => sql`
   select m.id, m.name, m.min_stock,
-         coalesce(sum(b.quantity) filter (where b.expiry_date >= ${today(pharmacyId)}), 0) as stock
+         coalesce(sum(b.quantity) filter (where b.expiry_date >= ${today(pharmacyId)} and b.recalled_at is null), 0) as stock
   from medicines m
   left join batches b on b.medicine_id = m.id
   where m.pharmacy_id = ${pharmacyId} and m.deleted_at is null
@@ -29,7 +29,7 @@ export class DashboardRepository {
     const { rows } = await tx.execute(sql`
       with med as (${medicineStock(pharmacyId)}),
       bat as (
-        select b.quantity, b.unit_cost, b.expiry_date
+        select b.quantity, b.unit_cost, b.expiry_date, b.recalled_at
         from batches b join medicines m on m.id = b.medicine_id
         where m.pharmacy_id = ${pharmacyId} and m.deleted_at is null and b.quantity > 0),
       sal as (
@@ -51,8 +51,8 @@ export class DashboardRepository {
         (select round(coalesce(sum(units), 0), 2) from sal) as units_7,
         (select round(coalesce(sum(revenue), 0), 3) from sal) as revenue_7,
         (select round(coalesce(sum(quantity * unit_cost), 0), 2) from bat
-          where expiry_date >= ${today(pharmacyId)} and unit_cost is not null) as inventory_value,
-        (select count(*) from bat where expiry_date >= ${today(pharmacyId)} and unit_cost is null) as batches_without_cost`);
+          where expiry_date >= ${today(pharmacyId)} and recalled_at is null and unit_cost is not null) as inventory_value,
+        (select count(*) from bat where expiry_date >= ${today(pharmacyId)} and recalled_at is null and unit_cost is null) as batches_without_cost`);
     const r = rows[0];
     return {
       medicines: n(r.medicines),

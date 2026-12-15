@@ -52,6 +52,7 @@ export class ReplenishmentRepository {
         medicineId: forecasts.medicineId,
         horizonDays: forecasts.horizonDays,
         predictedUnits: forecasts.predictedUnits,
+        highUnits: forecasts.highUnits,
         method: forecasts.method,
         historyEndDate: forecasts.historyEndDate,
         generatedAt: forecasts.generatedAt,

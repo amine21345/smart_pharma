@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsNumber,
   IsIn,
@@ -73,6 +74,16 @@ export class UpdatePharmacyDto {
   @Min(0)
   @Max(100)
   maxStaffDiscountPercent?: number;
+
+  /** Auto safety stock from the forecast range (p90 − point over the lead time) instead of 0.5 × 7-day forecast. */
+  @IsOptional()
+  @IsBoolean()
+  safetyStockFromRange?: boolean;
+}
+
+export class ChangeRoleDto {
+  @IsIn(memberRole.enumValues)
+  role: Role;
 }
 
 export class AddMemberDto {

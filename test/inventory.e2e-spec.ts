@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { Transactions } from '../src/db/db.module.js';
 import { InventoryService } from '../src/inventory/inventory.service.js';
 import { createTestApp } from './helpers.js';
@@ -58,6 +59,54 @@ describe('Inventory (e2e)', () => {
 
     const history = await t.api(owner.token).get(`${base}/stock-movements?medicineId=${med.id}&type=sale`).expect(200);
     expect(history.body).toEqual([expect.objectContaining({ type: 'sale', quantity: -3, batchNumber: 'L-001' })]);
+  });
+
+  it('every flow keeps each batch equal to the sum of its movements, never below 0', async () => {
+    const owner = await t.register('inv-ledger');
+    const base = `/pharmacies/${owner.pharmacyId}`;
+    const api = t.api(owner.token);
+    const med = (await api.post(`${base}/medicines`).send({ name: 'Ledger', sellingPrice: 2 }).expect(201)).body.id;
+    const receive = async (batchNumber: string, quantity: number, days: number) =>
+      (await api.post(`${base}/medicines/${med}/batches`).send({ batchNumber, expiryDate: inDays(days), quantity }).expect(201)).body
+        .batch.id as string;
+    await receive('L1', 5, 30);
+    const b2 = await receive('L2', 8, 300);
+    await receive('L1', 2, 30); // top-up of an existing batch
+
+    const sale = (await api.post(`${base}/sales`).send({ items: [{ medicineId: med, quantity: 9 }] }).expect(201)).body; // FEFO: 7 + 2
+    await api
+      .post(`${base}/sales/${sale.id}/returns`)
+      .send({ items: [{ saleItemId: sale.items[1].id, quantity: 1, restock: true }], reason: 'x', refundMethod: 'cash' })
+      .expect(409); // cash refund needs an open till...
+    await api
+      .post(`${base}/sales/${sale.id}/returns`)
+      .send({ items: [{ saleItemId: sale.items[1].id, quantity: 1, restock: true }], reason: 'x', refundMethod: 'card' })
+      .expect(201);
+    const voided = (await api.post(`${base}/sales`).send({ items: [{ medicineId: med, quantity: 1 }] }).expect(201)).body;
+    await api.post(`${base}/sales/${voided.id}/void`).expect(201);
+    await api.post(`${base}/batches/${b2}/adjust`).send({ quantity: 3, reason: 'Found' }).expect(201);
+    await api.post(`${base}/batches/${b2}/return`).send({ quantity: 2 }).expect(201);
+    await api.post(`${base}/batches/${b2}/write-off`).send({ quantity: 1, category: 'damaged' }).expect(201);
+    await api.post(`${base}/sales`).send({ items: [{ medicineId: med, quantity: 100 }] }).expect(409); // all-or-nothing
+    const count = (await api.post(`${base}/stock-counts`).send({ scope: 'full' }).expect(201)).body;
+    for (const line of (await api.get(`${base}/stock-counts/${count.id}`).expect(200)).body.lines) {
+      await api.put(`${base}/stock-counts/${count.id}/lines/${line.id}`).send({ counted: 4 }).expect(200);
+    }
+    await api.post(`${base}/stock-counts/${count.id}/approve`).expect(200);
+
+    const { rows } = await t.app.get(Transactions).run((tx) =>
+      tx.execute(sql`
+        select b.batch_number, b.quantity, coalesce(sum(mv.quantity), 0) as ledger
+        from batches b left join stock_movements mv on mv.batch_id = b.id
+        where b.medicine_id = ${med}
+        group by b.id order by b.batch_number`),
+    );
+    // L1: 5 + 2 − 7 sold = 0 (empty batches aren't counted). L2: 8 − 2 sold + 1 returned − 1 + 1 (void)
+    // + 3 − 2 − 1 = 7, counted 4.
+    expect(rows.map((r) => [r.batch_number, Number(r.quantity), Number(r.ledger)])).toEqual([
+      ['L1', 0, 0],
+      ['L2', 4, 4],
+    ]);
   });
 
   it('row lock: two concurrent sales cannot both take the last units', async () => {

@@ -36,6 +36,14 @@ describe('validatePriceImport', () => {
     ]);
   });
 
+  it('refuses a header without rows', () => {
+    expect(validatePriceImport('medicine,price\n\n', meds)).toEqual({
+      valid: 0,
+      rows: [],
+      errors: [{ row: 2, message: 'No rows under the header' }],
+    });
+  });
+
   it('needs the medicine and price columns', () => {
     expect(validatePriceImport('name,cost\nx,1', meds).errors).toEqual([
       { row: 1, message: 'Missing column(s): medicine, price' },

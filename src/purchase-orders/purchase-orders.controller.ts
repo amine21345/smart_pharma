@@ -78,8 +78,12 @@ export class PurchaseOrdersController {
 
   @Delete('purchase-orders/:id')
   @HttpCode(204)
-  remove(@Param('pharmacyId') pharmacyId: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.orders.remove(pharmacyId, id);
+  remove(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.orders.remove(pharmacyId, id, user.id);
   }
 
   @Patch('purchase-orders/:id/items/:itemId')
@@ -105,8 +109,12 @@ export class PurchaseOrdersController {
   @Post('purchase-orders/:id/send')
   @Roles('owner', 'pharmacist')
   @HttpCode(200)
-  send(@Param('pharmacyId') pharmacyId: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.orders.send(pharmacyId, id);
+  send(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.orders.send(pharmacyId, id, user.id);
   }
 
   @Post('purchase-orders/:id/receive')

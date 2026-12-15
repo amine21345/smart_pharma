@@ -10,16 +10,26 @@ const DAY = 86_400_000;
 const HISTORY_DAYS = 730;
 const HORIZONS = [7, 14, 30];
 const TIMEOUT_MS = 5_000;
+const LIVE_ACCURACY_DAYS = 90;
 
 export type ForecastError = 'not_enough_history' | 'unavailable';
 type Method = ForecastRow['method'];
+type Driver = { label: string; units: number };
 type MlResponse = {
   model_version: string | null;
   history_end: string;
-  forecasts: { horizon: number; units: number; method: Method }[];
+  forecasts: {
+    horizon: number;
+    units: number;
+    low?: number | null;
+    high?: number | null;
+    method: Method;
+    drivers?: Driver[];
+  }[];
 };
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Daily totals -> ml-service history. Complete days only (the caller stops at yesterday).
@@ -47,7 +57,10 @@ const toForecast = (rows: ForecastRow[]) =>
         horizons: rows.map((r) => ({
           horizon: r.horizonDays,
           units: r.predictedUnits,
+          low: r.lowUnits,
+          high: r.highUnits,
           method: r.method,
+          drivers: r.drivers ?? [],
         })),
       }
     : null;
@@ -87,16 +100,26 @@ export class ForecastingService {
     if (!days.some((d) => d.units > 0))
       return this.failed(medicineId, 'not_enough_history');
 
-    const result = await this.callMl(toHistory(days, yesterday));
+    const result = await this.ml<MlResponse>('/forecast', {
+      history: toHistory(days, yesterday),
+      horizons: HORIZONS,
+    });
     if (typeof result === 'string') return this.failed(medicineId, result);
+    if (!Array.isArray(result?.forecasts) || !result.history_end) {
+      this.logger.warn('ml-service answered with an unexpected body');
+      return this.failed(medicineId, 'unavailable');
+    }
 
     const generatedAt = new Date(now);
     await this.forecasts.insertMany(
       result.forecasts.map((f) => ({
         medicineId,
         horizonDays: f.horizon,
-        predictedUnits: Math.round(f.units * 100) / 100,
+        predictedUnits: round2(f.units),
+        lowUnits: f.low == null ? null : round2(f.low),
+        highUnits: f.high == null ? null : round2(f.high),
         method: f.method,
+        drivers: f.drivers ?? [],
         modelVersion: f.method === 'model' ? result.model_version : null,
         historyEndDate: result.history_end,
         generatedAt,
@@ -109,36 +132,48 @@ export class ForecastingService {
     };
   }
 
-  private async callMl(
-    history: { date: string; units: number }[],
-  ): Promise<MlResponse | ForecastError> {
+  /**
+   * Model page: offline evaluation from ml-service (null if unreachable) + live accuracy of this
+   * pharmacy's matured forecasts. The two are never mixed: offline = Kaggle 2019 test set.
+   */
+  async model(pharmacyId: string) {
+    const [offline, live] = await Promise.all([
+      this.ml<Record<string, unknown>>('/model'),
+      this.forecasts.liveAccuracy(pharmacyId, LIVE_ACCURACY_DAYS),
+    ]);
+    return {
+      offline: typeof offline === 'string' ? null : offline,
+      live: { days: LIVE_ACCURACY_DAYS, horizons: live },
+    };
+  }
+
+  /** GET without a body, POST with one. Any failure -> an error code, never a throw. */
+  private async ml<T>(
+    path: string,
+    body?: unknown,
+  ): Promise<T | ForecastError> {
     const url = process.env.ML_SERVICE_URL;
     if (!url) {
       this.logger.warn('ML_SERVICE_URL is not set');
       return 'unavailable';
     }
     try {
-      const res = await fetch(`${url.replace(/\/$/, '')}/forecast`, {
-        method: 'POST',
+      const res = await fetch(`${url.replace(/\/$/, '')}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-API-Key': process.env.ML_API_KEY ?? '',
         },
-        body: JSON.stringify({ history, horizons: HORIZONS }),
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (res.status === 422) return 'not_enough_history';
       if (!res.ok) {
         // 401/503 usually mean ML_API_KEY differs between the two .env files
-        this.logger.warn(`ml-service answered ${res.status}`);
+        this.logger.warn(`ml-service ${path} answered ${res.status}`);
         return 'unavailable';
       }
-      const body = (await res.json()) as MlResponse;
-      if (!Array.isArray(body?.forecasts) || !body.history_end) {
-        this.logger.warn('ml-service answered with an unexpected body');
-        return 'unavailable';
-      }
-      return body;
+      return (await res.json()) as T;
     } catch (err) {
       this.logger.warn(`ml-service unreachable: ${(err as Error).message}`);
       return 'unavailable';

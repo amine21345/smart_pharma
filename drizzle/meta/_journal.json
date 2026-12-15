@@ -85,6 +85,27 @@
       "when": 1793310688729,
       "tag": "0011_point_of_sale",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1794261928496,
+      "tag": "0012_model_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1794262815059,
+      "tag": "0013_stock_control",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794263705291,
+      "tag": "0014_audit_log",
+      "breakpoints": true
     }
   ]
 }

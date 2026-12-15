@@ -125,6 +125,12 @@ describe('Forecasting (e2e)', () => {
       stale: true,
       error: 'unavailable',
     });
+    reply = { status: 200, body: { forecasts: 'not a list' } }; // ml-service answers garbage
+    expect((await api.post(url).expect(200)).body).toEqual({
+      ...ok,
+      stale: true,
+      error: 'unavailable',
+    });
     reply = {
       status: 422,
       body: { detail: 'Need at least 7 days of history' },

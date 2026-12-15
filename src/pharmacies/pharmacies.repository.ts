@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
-import { pharmacies, pharmacyMembers } from '../db/schema.js';
+import { pharmacies, pharmacyMembers, users } from '../db/schema.js';
 
 export type Pharmacy = typeof pharmacies.$inferSelect;
 export type NewPharmacy = typeof pharmacies.$inferInsert;
@@ -19,6 +19,7 @@ export type PharmacyChanges = Partial<
     | 'receiptFooter'
     | 'paymentMethods'
     | 'maxStaffDiscountPercent'
+    | 'safetyStockFromRange'
   >
 >;
 
@@ -59,6 +60,43 @@ export class PharmaciesRepository {
         eq(pharmacyMembers.userId, userId),
       ),
     });
+  }
+
+  listMembers(pharmacyId: string, tx: Executor = this.db) {
+    return tx
+      .select({
+        userId: users.id,
+        email: users.email,
+        fullName: users.fullName,
+        role: pharmacyMembers.role,
+        since: pharmacyMembers.createdAt,
+      })
+      .from(pharmacyMembers)
+      .innerJoin(users, eq(users.id, pharmacyMembers.userId))
+      .where(eq(pharmacyMembers.pharmacyId, pharmacyId))
+      .orderBy(asc(users.fullName));
+  }
+
+  /** Every membership row of the pharmacy, locked: serialises role changes so the last owner can't vanish. */
+  lockMembers(pharmacyId: string, tx: Executor) {
+    return tx
+      .select()
+      .from(pharmacyMembers)
+      .where(eq(pharmacyMembers.pharmacyId, pharmacyId))
+      .for('update');
+  }
+
+  async setRole(pharmacyId: string, userId: string, role: Role, tx: Executor) {
+    await tx
+      .update(pharmacyMembers)
+      .set({ role })
+      .where(and(eq(pharmacyMembers.pharmacyId, pharmacyId), eq(pharmacyMembers.userId, userId)));
+  }
+
+  async removeMember(pharmacyId: string, userId: string, tx: Executor) {
+    await tx
+      .delete(pharmacyMembers)
+      .where(and(eq(pharmacyMembers.pharmacyId, pharmacyId), eq(pharmacyMembers.userId, userId)));
   }
 
   listForUser(userId: string, tx: Executor = this.db) {

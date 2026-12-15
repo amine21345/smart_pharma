@@ -33,9 +33,14 @@ export function cumulativeDemand(f: Demand, days: number): number {
   return (f.units30 * days) / 30;
 }
 
-/** The plan's formula, minus what is already on order. No forecast -> lead demand and auto safety stock are 0. */
+/**
+ * The plan's formula, minus what is already on order. No forecast -> lead demand and auto safety stock are 0.
+ * Auto safety stock = 0.5 × 7-day forecast, or with `high` (the forecasts' p90, when the pharmacy opted in)
+ * high − point over the lead time.
+ */
 export function suggest(i: {
   forecast: Demand | null;
+  high?: Demand | null;
   leadTimeDays: number;
   safetyOverride: number | null;
   usableStock: number;
@@ -44,14 +49,23 @@ export function suggest(i: {
   const leadDemand = i.forecast
     ? cumulativeDemand(i.forecast, i.leadTimeDays)
     : 0;
-  const safetyStock =
-    i.safetyOverride ?? (i.forecast ? 0.5 * i.forecast.units7 : 0);
+  const fromRange = !!(i.forecast && i.high);
+  const autoSafety = !i.forecast
+    ? 0
+    : i.high
+      ? Math.max(0, cumulativeDemand(i.high, i.leadTimeDays) - leadDemand)
+      : 0.5 * i.forecast.units7;
+  const safetyStock = i.safetyOverride ?? autoSafety;
   const targetStock = leadDemand + safetyStock;
   return {
     leadDemand: round2(leadDemand),
     safetyStock: round2(safetyStock),
     safetyStockSource:
-      i.safetyOverride === null ? ('auto' as const) : ('override' as const),
+      i.safetyOverride !== null
+        ? ('override' as const)
+        : fromRange
+          ? ('range' as const)
+          : ('auto' as const),
     targetStock: round2(targetStock),
     // round2 first so float noise (10.000000001) doesn't order an extra unit
     suggestedQuantity: Math.max(
@@ -134,13 +148,15 @@ export class ReplenishmentService {
 
   /** Every live medicine with all the inputs behind its suggestion. Reads saved forecasts only. */
   async list(pharmacyId: string) {
-    const [meds, batchRows, forecastRows, orders, today] = await Promise.all([
-      this.replenishment.medicines(pharmacyId),
-      this.replenishment.batches(pharmacyId),
-      this.replenishment.latestForecasts(pharmacyId),
-      this.replenishment.onOrder(pharmacyId),
-      this.pharmacies.today(pharmacyId),
-    ]);
+    const [meds, batchRows, forecastRows, orders, today, pharmacy] =
+      await Promise.all([
+        this.replenishment.medicines(pharmacyId),
+        this.replenishment.batches(pharmacyId),
+        this.replenishment.latestForecasts(pharmacyId),
+        this.replenishment.onOrder(pharmacyId),
+        this.pharmacies.today(pharmacyId),
+        this.pharmacies.get(pharmacyId),
+      ]);
     const onOrder = new Map(orders.map((o) => [o.medicineId, o.units]));
 
     const items = meds.map((m) => {
@@ -151,6 +167,16 @@ export class ReplenishmentService {
       const demand =
         u7 !== undefined && u14 !== undefined && u30 !== undefined
           ? { units7: u7, units14: u14, units30: u30 }
+          : null;
+      const high = (h: number) =>
+        rows.find((r) => r.horizonDays === h)?.highUnits ?? undefined;
+      const [h7, h14, h30] = [high(7), high(14), high(30)];
+      const highDemand =
+        pharmacy.safetyStockFromRange &&
+        h7 !== undefined &&
+        h14 !== undefined &&
+        h30 !== undefined
+          ? { units7: h7, units14: h14, units30: h30 }
           : null;
       const forecast = demand && {
         generatedAt: rows[0].generatedAt,
@@ -183,6 +209,7 @@ export class ReplenishmentService {
         forecast,
         ...suggest({
           forecast: demand,
+          high: highDemand,
           leadTimeDays: m.leadTimeDays,
           safetyOverride: m.safetyStock,
           usableStock,

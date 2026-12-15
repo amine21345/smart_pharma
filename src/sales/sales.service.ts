@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { AuditService } from '../audit/audit.service.js';
 import { CashSessionsService } from '../cash-sessions/cash-sessions.service.js';
 import { Transactions, type Tx } from '../db/db.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -46,6 +47,7 @@ export class SalesService {
     private readonly transactions: Transactions,
     private readonly pharmacies: PharmaciesService,
     private readonly cashSessions: CashSessionsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -171,6 +173,7 @@ export class SalesService {
         (dto.payments ?? []).map((p) => ({ saleId: sale.id, ...p })),
         tx,
       );
+      const receiptNumber = await this.sales.nextReceiptNumber(pharmacyId, tx);
       await this.sales.finish(
         sale.id,
         {
@@ -178,10 +181,30 @@ export class SalesService {
           taxTotal: priced.taxTotal,
           discount: priced.discount,
           prescriptionRef,
-          receiptNumber: await this.sales.nextReceiptNumber(pharmacyId, tx),
+          receiptNumber,
         },
         tx,
       );
+      // Every discount is on the sale with its cashier; those above the staff limit are also audited.
+      if (priced.discountPercent > pharmacy.maxStaffDiscountPercent) {
+        await this.audit.record(
+          {
+            pharmacyId,
+            userId: actor.userId,
+            action: 'sale.discount',
+            entity: 'sale',
+            entityId: sale.id,
+            after: {
+              receiptNumber,
+              discount: priced.discount,
+              discountPercent: priced.discountPercent,
+              limitPercent: pharmacy.maxStaffDiscountPercent,
+              total: priced.total,
+            },
+          },
+          tx,
+        );
+      }
       return sale.id;
     });
     return this.get(pharmacyId, saleId);
@@ -249,6 +272,23 @@ export class SalesService {
           reason: dto.reason,
           refundMethod: dto.refundMethod,
           refundAmount: round3(lines.reduce((sum, l) => sum + l.amount, 0)),
+        },
+        tx,
+      );
+      await this.audit.record(
+        {
+          pharmacyId,
+          userId: actor.userId,
+          action: 'sale.return',
+          entity: 'sale',
+          entityId: saleId,
+          after: {
+            receiptNumber: sale.receiptNumber,
+            refundAmount: ret.refundAmount,
+            refundMethod: dto.refundMethod,
+            reason: dto.reason,
+            items: lines.map((l) => ({ saleItemId: l.item.id, quantity: l.quantity, restock: l.restock, amount: l.amount })),
+          },
         },
         tx,
       );
@@ -343,6 +383,17 @@ export class SalesService {
         );
       }
       await this.sales.setVoided(saleId, tx);
+      await this.audit.record(
+        {
+          pharmacyId,
+          userId,
+          action: 'sale.void',
+          entity: 'sale',
+          entityId: saleId,
+          before: { receiptNumber: sale.receiptNumber, total: sale.total, soldAt: sale.soldAt, cashierId: sale.userId },
+        },
+        tx,
+      );
     });
     return this.get(pharmacyId, saleId);
   }

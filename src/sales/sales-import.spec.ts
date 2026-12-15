@@ -51,6 +51,14 @@ describe('validateImport', () => {
     expect(errors[4].message).toContain('Unknown medicine "Aspirin"');
   });
 
+  it('refuses an empty file or a header without rows', () => {
+    for (const csv of ['', '\n', 'date,medicine,quantity\n']) {
+      const result = validateImport(csv, medicines, opts);
+      expect(result.valid).toBe(0);
+      expect(result.errors.length).toBeGreaterThan(0);
+    }
+  });
+
   it('requires the three columns, in any order', () => {
     expect(
       validateImport('medicine,date\nx,y', medicines, opts).errors,

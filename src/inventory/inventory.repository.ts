@@ -7,6 +7,8 @@ import {
   getTableColumns,
   gt,
   gte,
+  inArray,
+  isNotNull,
   isNull,
   lte,
   sql,
@@ -24,6 +26,7 @@ export type Batch = typeof batches.$inferSelect;
 export type NewBatch = typeof batches.$inferInsert;
 export type NewMovement = typeof stockMovements.$inferInsert;
 export type MovementType = NewMovement['type'];
+export type MovementCategory = NonNullable<NewMovement['category']>;
 
 export type MovementFilters = {
   medicineId?: string;
@@ -137,7 +140,7 @@ export class InventoryRepository {
     return tx
       .select({
         ...getTableColumns(batches),
-        expired: sql<boolean>`not (${usable})`,
+        expired: sql<boolean>`${batches.expiryDate} < medicine_today(${batches.medicineId})`,
       })
       .from(batches)
       .where(eq(batches.medicineId, medicineId))
@@ -162,6 +165,7 @@ export class InventoryRepository {
         type: stockMovements.type,
         quantity: stockMovements.quantity,
         reason: stockMovements.note,
+        category: stockMovements.category,
         createdAt: stockMovements.createdAt,
         userId: stockMovements.userId,
         saleId: stockMovements.saleId,
@@ -179,7 +183,7 @@ export class InventoryRepository {
       .offset(f.offset);
   }
 
-  /** Batches with stock that expire within `days` (already-expired ones included). */
+  /** Batches with stock that expire within `days` (already-expired ones included). Recalled ones have their own alert. */
   expiring(pharmacyId: string, days: number, tx: Executor = this.db) {
     return tx
       .select({
@@ -187,6 +191,7 @@ export class InventoryRepository {
         batchNumber: batches.batchNumber,
         expiryDate: batches.expiryDate,
         quantity: batches.quantity,
+        unitCost: sql<number | null>`${batches.unitCost}`.mapWith(Number),
         daysLeft:
           sql<number>`(${batches.expiryDate} - pharmacy_today(${pharmacyId}))`.mapWith(
             Number,
@@ -201,9 +206,81 @@ export class InventoryRepository {
           eq(medicines.pharmacyId, pharmacyId),
           isNull(medicines.deletedAt),
           gt(batches.quantity, 0),
+          isNull(batches.recalledAt),
           sql`${batches.expiryDate} <= pharmacy_today(${pharmacyId}) + ${days}::int`,
         ),
       )
       .orderBy(asc(batches.expiryDate));
+  }
+
+  /** Recalled batches still holding stock: alerted until written off or returned. */
+  recalled(pharmacyId: string, tx: Executor = this.db) {
+    return tx
+      .select({
+        batchId: batches.id,
+        batchNumber: batches.batchNumber,
+        expiryDate: batches.expiryDate,
+        quantity: batches.quantity,
+        recalledAt: batches.recalledAt,
+        recallNote: batches.recallNote,
+        medicineId: medicines.id,
+        medicineName: medicines.name,
+      })
+      .from(batches)
+      .innerJoin(medicines, eq(medicines.id, batches.medicineId))
+      .where(
+        and(
+          eq(medicines.pharmacyId, pharmacyId),
+          isNull(medicines.deletedAt),
+          gt(batches.quantity, 0),
+          isNotNull(batches.recalledAt),
+        ),
+      )
+      .orderBy(asc(batches.recalledAt));
+  }
+
+  /** Expired, non-recalled batches with stock (optionally only `ids`), locked for a write-off. Recalled ones are written off as recalled. */
+  lockExpiredBatches(pharmacyId: string, ids: string[] | undefined, tx: Executor) {
+    return tx
+      .select(getTableColumns(batches))
+      .from(batches)
+      .innerJoin(medicines, eq(medicines.id, batches.medicineId))
+      .where(
+        and(
+          eq(medicines.pharmacyId, pharmacyId),
+          gt(batches.quantity, 0),
+          isNull(batches.recalledAt),
+          sql`${batches.expiryDate} < pharmacy_today(${pharmacyId})`,
+          ids ? inArray(batches.id, ids) : undefined,
+        ),
+      )
+      .orderBy(asc(batches.expiryDate))
+      .for('update', { of: batches });
+  }
+
+  /** Update one batch of this pharmacy; undefined if it isn't one. */
+  async updateBatch(
+    pharmacyId: string,
+    batchId: string,
+    data: Partial<Pick<NewBatch, 'location' | 'recalledAt' | 'recallNote'>>,
+    tx: Executor = this.db,
+  ): Promise<Batch | undefined> {
+    const [batch] = await tx
+      .update(batches)
+      .set(data)
+      .where(
+        and(
+          eq(batches.id, batchId),
+          inArray(
+            batches.medicineId,
+            tx
+              .select({ id: medicines.id })
+              .from(medicines)
+              .where(eq(medicines.pharmacyId, pharmacyId)),
+          ),
+        ),
+      )
+      .returning();
+    return batch;
   }
 }

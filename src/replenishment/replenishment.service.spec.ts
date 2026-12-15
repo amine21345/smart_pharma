@@ -51,6 +51,21 @@ describe('suggest', () => {
     });
   });
 
+  it('with a forecast range, safety stock = high − point over the lead time', () => {
+    const high = { units7: 10, units14: 20, units30: 45 }; // p90
+    expect(suggest({ ...base, high })).toMatchObject({
+      leadDemand: 7,
+      safetyStock: 3, // 10 − 7 over the 7-day lead time
+      safetyStockSource: 'range',
+      suggestedQuantity: 10,
+    });
+    expect(suggest({ ...base, high, safetyOverride: 2 })).toMatchObject({
+      safetyStock: 2,
+      safetyStockSource: 'override',
+    });
+    expect(suggest({ ...base, high: perDay }).safetyStock).toBe(0); // a range that's only the point
+  });
+
   it('subtracts usable stock and what is already on order, never below 0', () => {
     expect(
       suggest({ ...base, usableStock: 4, onOrder: 3 }).suggestedQuantity,
@@ -164,7 +179,10 @@ describe('ReplenishmentService.list', () => {
       repo as unknown as ReplenishmentRepository,
       {} as ForecastingService,
       {} as PurchaseOrdersService,
-      { today: async () => inDays(0) } as unknown as PharmaciesService,
+      {
+        today: async () => inDays(0),
+        get: async () => ({ safetyStockFromRange: false }),
+      } as unknown as PharmaciesService,
     );
     const [para, ibu] = await service.list('p1');
     expect(para).toMatchObject({

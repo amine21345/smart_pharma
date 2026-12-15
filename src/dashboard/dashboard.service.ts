@@ -4,19 +4,20 @@ import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import { DashboardRepository } from './dashboard.repository.js';
 
 export type Alert = {
-  type: 'out_of_stock' | 'low_stock' | 'expired' | 'expiring';
+  type: 'out_of_stock' | 'low_stock' | 'expired' | 'expiring' | 'recalled';
   severity: 'critical' | 'warning';
   medicineId: string;
   medicineName: string;
   // medicine-level alerts (out_of_stock, low_stock)
   stock?: number;
   minStock?: number;
-  // batch-level alerts (expired, expiring); days < 0 = already expired
+  // batch-level alerts (expired, expiring, recalled); days < 0 = already expired
   batchId?: string;
   batchNumber?: string;
   expiryDate?: string;
   quantity?: number;
   days?: number;
+  recallNote?: string | null;
 };
 
 /** Critical first, then batch alerts by expiry date, then medicine name. */
@@ -53,9 +54,10 @@ export class DashboardService {
 
   async alerts(pharmacyId: string): Promise<Alert[]> {
     const { expiryWarningDays } = await this.pharmacies.get(pharmacyId);
-    const [stock, batches] = await Promise.all([
+    const [stock, batches, recalled] = await Promise.all([
       this.dashboard.stockAlerts(pharmacyId),
-      this.inventory.expiring(pharmacyId, expiryWarningDays), // qty > 0, expired or within the window
+      this.inventory.expiring(pharmacyId, expiryWarningDays), // qty > 0, expired or within the window, not recalled
+      this.inventory.recalled(pharmacyId), // qty > 0: until written off or returned
     ]);
     return sortAlerts([
       ...stock.map(
@@ -75,6 +77,19 @@ export class DashboardService {
           expiryDate: b.expiryDate,
           quantity: b.quantity,
           days: b.daysLeft,
+        }),
+      ),
+      ...recalled.map(
+        (b): Alert => ({
+          type: 'recalled',
+          severity: 'critical',
+          medicineId: b.medicineId,
+          medicineName: b.medicineName,
+          batchId: b.batchId,
+          batchNumber: b.batchNumber,
+          expiryDate: b.expiryDate,
+          quantity: b.quantity,
+          recallNote: b.recallNote,
         }),
       ),
     ]);

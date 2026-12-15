@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
+import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CashSessionsModule } from './cash-sessions/cash-sessions.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
@@ -10,7 +11,9 @@ import { MedicinesModule } from './medicines/medicines.module.js';
 import { PharmaciesModule } from './pharmacies/pharmacies.module.js';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module.js';
 import { ReplenishmentModule } from './replenishment/replenishment.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { SalesModule } from './sales/sales.module.js';
+import { StockCountsModule } from './stock-counts/stock-counts.module.js';
 import { UsersModule } from './users/users.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -26,6 +29,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'backend',
     }),
     DbModule,
+    AuditModule,
     UsersModule,
     PharmaciesModule,
     AuthModule,
@@ -37,6 +41,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DashboardModule,
     PurchaseOrdersModule,
     ReplenishmentModule,
+    StockCountsModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

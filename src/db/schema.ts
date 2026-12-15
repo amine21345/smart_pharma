@@ -5,6 +5,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -39,6 +40,15 @@ export const movementType = pgEnum('movement_type', [
   'return',
   'expire',
 ]);
+// Why stock was lost or corrected (write-offs, counts); null for receive/sale/return movements.
+export const movementCategory = pgEnum('movement_category', [
+  'expired',
+  'damaged',
+  'recalled',
+  'lost',
+  'count',
+  'other',
+]);
 // 'import' = historical sales from CSV: kept for forecasting, never touches batch stock.
 export const saleSource = pgEnum('sale_source', ['app', 'import']);
 
@@ -68,6 +78,7 @@ export const pharmacies = pgTable(
     maxStaffDiscountPercent: numeric({ precision: 5, scale: 2, mode: 'number' })
       .notNull()
       .default(10), // above it: owner/pharmacist only
+    safetyStockFromRange: boolean().notNull().default(false), // auto safety stock = forecast high − point over the lead time (else 0.5 × 7-day forecast)
     lastReceiptNumber: integer().notNull().default(0), // receipt counter: incremented (row-locked) inside each sale's transaction, so no gaps
     createdAt: createdAt(),
   },
@@ -159,6 +170,9 @@ export const batches = pgTable(
     expiryDate: date({ mode: 'string' }).notNull(),
     quantity: quantity().notNull().default(0),
     unitCost: numeric({ precision: 10, scale: 2 }),
+    location: text(), // free text: shelf, fridge, back store (for picking and counting)
+    recalledAt: timestamp({ withTimezone: true }), // recalled: blocked from sale and FEFO until written off / returned
+    recallNote: text(),
     receivedAt: createdAt(),
   },
   (t) => [
@@ -168,8 +182,11 @@ export const batches = pgTable(
   ],
 );
 
-/** A batch is usable (sellable, counted as stock) until the end of its expiry day, in the pharmacy's timezone. */
-export const batchIsUsable = sql`${batches.expiryDate} >= medicine_today(${batches.medicineId})`;
+/**
+ * A batch is usable (sellable, counted as stock) until the end of its expiry day, in the pharmacy's
+ * timezone, unless it was recalled. Raw-SQL queries (dashboard) repeat this rule: keep them in sync.
+ */
+export const batchIsUsable = sql`(${batches.expiryDate} >= medicine_today(${batches.medicineId}) and ${batches.recalledAt} is null)`;
 
 export const sales = pgTable(
   'sales',
@@ -348,7 +365,10 @@ export const forecasts = pgTable(
       scale: 2,
       mode: 'number',
     }).notNull(),
+    lowUnits: quantity(), // p10–p90 range from ml-service; null for forecasts made before phase 11
+    highUnits: quantity(),
     method: forecastMethod().notNull(),
+    drivers: jsonb().$type<{ label: string; units: number }[]>(), // top model contributions; [] for the baseline
     modelVersion: text(), // null when the ml-service used its baseline
     historyEndDate: date({ mode: 'string' }).notNull(), // last day of sales sent; forecast covers the days after
     generatedAt: timestamp({ withTimezone: true }).notNull(),
@@ -431,7 +451,92 @@ export const stockMovements = pgTable(
     saleId: uuid().references(() => sales.id, { onDelete: 'set null' }),
     userId: uuid().references(() => users.id, { onDelete: 'set null' }),
     note: text(),
+    category: movementCategory(),
+    stockCountId: uuid().references(() => stockCounts.id, {
+      onDelete: 'set null',
+    }), // the approved count that made this adjustment
     createdAt: createdAt(),
   },
-  (t) => [index().on(t.batchId, t.createdAt), index().on(t.saleId)],
+  (t) => [
+    index().on(t.batchId, t.createdAt),
+    index().on(t.saleId),
+    index().on(t.stockCountId),
+  ],
+);
+
+// Who changed what, for sensitive actions. Written by the services in the change's own transaction;
+// the API has no route to edit or delete entries.
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: id(),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    action: text().notNull(), // e.g. 'medicine.price', 'sale.void', 'stock.write_off' (see audit.service.ts)
+    entity: text().notNull(), // 'medicine', 'sale', 'batch', 'stock_count', 'member', 'purchase_order', 'pharmacy'
+    entityId: text(),
+    before: jsonb(),
+    after: jsonb(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index().on(t.pharmacyId, t.createdAt),
+    index().on(t.pharmacyId, t.entity, t.entityId),
+  ],
+);
+
+export const stockCountStatus = pgEnum('stock_count_status', [
+  'open',
+  'approved',
+  'cancelled',
+]);
+
+// Physical inventory. Lines are snapshotted when counted (expected = batch quantity at that moment),
+// so sales made during the count are not mistaken for losses. Approved/cancelled counts never change.
+export const stockCounts = pgTable(
+  'stock_counts',
+  {
+    id: id(),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    status: stockCountStatus().notNull().default('open'),
+    scope: text().notNull(), // human description: "Full count", "Location: fridge", ...
+    note: text(),
+    createdBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    closedBy: uuid().references(() => users.id, { onDelete: 'set null' }), // approved or cancelled by
+    closedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('stock_counts_one_open_per_pharmacy')
+      .on(t.pharmacyId)
+      .where(sql`${t.status} = 'open'`),
+    index().on(t.pharmacyId, t.createdAt),
+  ],
+);
+
+export const stockCountLines = pgTable(
+  'stock_count_lines',
+  {
+    id: id(),
+    stockCountId: uuid()
+      .notNull()
+      .references(() => stockCounts.id, { onDelete: 'cascade' }),
+    batchId: uuid()
+      .notNull()
+      .references(() => batches.id, { onDelete: 'cascade' }),
+    expected: quantity(), // batch quantity when the line was counted; null until counted
+    counted: quantity(),
+    countedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+    countedAt: timestamp({ withTimezone: true }),
+    adjusted: quantity(), // applied at approval (counted − expected, never taking stock below 0)
+  },
+  (t) => [
+    unique().on(t.stockCountId, t.batchId),
+    index().on(t.batchId),
+    check('stock_count_lines_counted_non_negative', sql`${t.counted} >= 0`),
+  ],
 );

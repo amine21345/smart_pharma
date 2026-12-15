@@ -30,6 +30,7 @@ export async function createTestApp() {
       get: (url: string) => auth(agent.get(`/api${url}`)),
       post: (url: string) => auth(agent.post(`/api${url}`)),
       patch: (url: string) => auth(agent.patch(`/api${url}`)),
+      put: (url: string) => auth(agent.put(`/api${url}`)),
       delete: (url: string) => auth(agent.delete(`/api${url}`)),
     };
   };

@@ -4,11 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import { Transactions, type Tx } from '../db/db.module.js';
 import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import {
   InventoryRepository,
   type Batch,
+  type MovementCategory,
   type MovementFilters,
   type MovementType,
 } from './inventory.repository.js';
@@ -31,8 +33,12 @@ export type MoveInput = {
   type: MovementType;
   quantity: number; // signed: + into stock, - out of stock
   reason?: string;
+  category?: MovementCategory;
   userId?: string;
   saleId?: string;
+  stockCountId?: string;
+  /** Take out at most what the batch holds instead of refusing (stock counts). */
+  clampToStock?: boolean;
 };
 
 export type Allocation = { batchId: string; quantity: number };
@@ -63,14 +69,35 @@ export class InventoryService {
     private readonly inventory: InventoryRepository,
     private readonly transactions: Transactions,
     private readonly pharmacies: PharmaciesService,
+    private readonly audit: AuditService,
   ) {}
+
+  /** A movement + its audit entry in one transaction. */
+  private moveAudited(input: MoveInput, action: string, after: object = {}) {
+    return this.transactions.run(async (tx) => {
+      const result = await this.move(input, tx);
+      await this.audit.record(
+        {
+          pharmacyId: input.pharmacyId,
+          userId: input.userId ?? null,
+          action,
+          entity: 'batch',
+          entityId: input.batchId,
+          before: { quantity: result.batch.quantity - (result.movement?.quantity ?? 0) },
+          after: { quantity: result.batch.quantity, change: result.movement?.quantity ?? 0, category: input.category ?? null, reason: input.reason ?? null, ...after },
+        },
+        tx,
+      );
+      return result;
+    });
+  }
 
   /**
    * The only way stock changes. Locks the batch row, refuses to go below 0, and writes the
    * new quantity and the movement in one transaction. Pass `tx` to join a caller's (e.g. a sale).
    */
   async move(input: MoveInput, tx?: Tx) {
-    const quantity = round2(input.quantity);
+    let quantity = round2(input.quantity);
     const sign = SIGN[input.type];
     if (quantity === 0 || (sign !== 0 && Math.sign(quantity) !== sign)) {
       throw new BadRequestException(
@@ -84,6 +111,8 @@ export class InventoryService {
         t,
       );
       if (!batch) throw new NotFoundException('Batch not found');
+      if (input.clampToStock) quantity = Math.max(quantity, -batch.quantity);
+      if (quantity === 0) return { batch, movement: null }; // clamped to nothing
       const newQuantity = round2(batch.quantity + quantity);
       if (newQuantity < 0) {
         throw new ConflictException(
@@ -101,8 +130,10 @@ export class InventoryService {
           type: input.type,
           quantity,
           note: input.reason,
+          category: input.category,
           userId: input.userId,
           saleId: input.saleId,
+          stockCountId: input.stockCountId,
         },
         t,
       );
@@ -119,6 +150,7 @@ export class InventoryService {
       expiryDate: string;
       quantity: number;
       unitCost?: number;
+      location?: string;
       reason?: string;
     },
     userId: string,
@@ -138,6 +170,7 @@ export class InventoryService {
             batchNumber: data.batchNumber,
             expiryDate: data.expiryDate,
             unitCost: data.unitCost?.toString(),
+            location: data.location || null,
           },
           tx,
         )) ??
@@ -151,6 +184,9 @@ export class InventoryService {
         throw new ConflictException(
           `Batch ${data.batchNumber} already exists with expiry ${batch.expiryDate}`,
         );
+      }
+      if (batch.recalledAt) {
+        throw new ConflictException(`Batch ${data.batchNumber} is recalled`);
       }
       return this.move(
         {
@@ -174,14 +210,10 @@ export class InventoryService {
     reason: string,
     userId: string,
   ) {
-    return this.move({
-      pharmacyId,
-      batchId,
-      type: 'adjust',
-      quantity,
-      reason,
-      userId,
-    });
+    return this.moveAudited(
+      { pharmacyId, batchId, type: 'adjust', quantity, reason, userId },
+      'stock.adjust',
+    );
   }
 
   returnToSupplier(
@@ -199,6 +231,100 @@ export class InventoryService {
       reason,
       userId,
     });
+  }
+
+  /** A loss with a category: `expire` movement for expired stock, `adjust` for the rest. */
+  writeOff(
+    pharmacyId: string,
+    batchId: string,
+    data: { quantity: number; category: MovementCategory; note?: string },
+    userId: string,
+  ) {
+    return this.moveAudited(
+      {
+        pharmacyId,
+        batchId,
+        type: data.category === 'expired' ? 'expire' : 'adjust',
+        quantity: -data.quantity,
+        category: data.category,
+        reason: data.note,
+        userId,
+      },
+      'stock.write_off',
+    );
+  }
+
+  /** Every expired batch with stock (or only `batchIds`) to 0, in one transaction. */
+  writeOffExpired(pharmacyId: string, batchIds: string[] | undefined, userId: string) {
+    return this.transactions.run(async (tx) => {
+      const expired = await this.inventory.lockExpiredBatches(pharmacyId, batchIds, tx);
+      let units = 0;
+      let value = 0;
+      let uncosted = 0; // batches without a unit cost: their loss has no value
+      for (const b of expired) {
+        await this.move(
+          { pharmacyId, batchId: b.id, type: 'expire', quantity: -b.quantity, category: 'expired', userId },
+          tx,
+        );
+        units += b.quantity;
+        if (b.unitCost === null) uncosted++;
+        else value += b.quantity * Number(b.unitCost);
+      }
+      const summary = { batches: expired.length, units: round2(units), value: round2(value), uncosted };
+      if (expired.length) {
+        await this.audit.record(
+          {
+            pharmacyId,
+            userId,
+            action: 'stock.write_off_expired',
+            entity: 'batch',
+            after: { ...summary, batches: expired.map((b) => ({ id: b.id, batchNumber: b.batchNumber, quantity: b.quantity })) },
+          },
+          tx,
+        );
+      }
+      return summary;
+    });
+  }
+
+  recall(pharmacyId: string, batchId: string, note: string, userId: string) {
+    return this.transactions.run(async (tx) => {
+      const batch = this.found(await this.inventory.updateBatch(pharmacyId, batchId, { recalledAt: new Date(), recallNote: note }, tx));
+      await this.audit.record(
+        { pharmacyId, userId, action: 'stock.recall', entity: 'batch', entityId: batchId, after: { batchNumber: batch.batchNumber, note, quantity: batch.quantity } },
+        tx,
+      );
+      return batch;
+    });
+  }
+
+  liftRecall(pharmacyId: string, batchId: string, userId: string) {
+    return this.transactions.run(async (tx) => {
+      const before = await this.inventory.lockBatch(pharmacyId, batchId, tx);
+      const batch = this.found(await this.inventory.updateBatch(pharmacyId, batchId, { recalledAt: null, recallNote: null }, tx));
+      await this.audit.record(
+        {
+          pharmacyId,
+          userId,
+          action: 'stock.recall_lifted',
+          entity: 'batch',
+          entityId: batchId,
+          before: { recallNote: before?.recallNote ?? null, recalledAt: before?.recalledAt ?? null },
+          after: { batchNumber: batch.batchNumber },
+        },
+        tx,
+      );
+      return batch;
+    });
+  }
+
+  async setLocation(pharmacyId: string, batchId: string, location: string | null) {
+    return this.found(await this.inventory.updateBatch(pharmacyId, batchId, { location: location || null }));
+  }
+
+  private found(batch: Batch | undefined) {
+    if (!batch) throw new NotFoundException('Batch not found');
+    return batch;
   }
 
   /** Which batches to take `qty` from (FEFO). Locks them; call inside the sale's transaction. */
@@ -244,5 +370,9 @@ export class InventoryService {
 
   expiring(pharmacyId: string, days: number) {
     return this.inventory.expiring(pharmacyId, days);
+  }
+
+  recalled(pharmacyId: string) {
+    return this.inventory.recalled(pharmacyId);
   }
 }

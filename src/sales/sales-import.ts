@@ -82,6 +82,9 @@ export function validateImport(
       errors: [{ row: 1, message: `Missing column(s): ${missing.join(', ')}` }],
     };
   }
+  if (!records.some((r) => r.some((c) => c.trim() !== ''))) {
+    return { valid: 0, rows: [], errors: [{ row: 2, message: 'No rows under the header' }] };
+  }
 
   // name or ATC code (case-insensitive) -> medicine ids; more than one id = ambiguous
   const byKey = new Map<string, Set<string>>();

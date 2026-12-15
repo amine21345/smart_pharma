@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import { isForeignKeyViolation, isUniqueViolation, Transactions, type Tx } from '../db/db.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import {
@@ -29,7 +30,12 @@ export class PurchaseOrdersService {
     private readonly orders: PurchaseOrdersRepository,
     private readonly inventory: InventoryService,
     private readonly transactions: Transactions,
+    private readonly audit: AuditService,
   ) {}
+
+  private record(pharmacyId: string, userId: string, action: string, id: string, after: object, tx: Tx) {
+    return this.audit.record({ pharmacyId, userId, action, entity: 'purchase_order', entityId: id, after }, tx);
+  }
 
   listSuppliers(pharmacyId: string) {
     return this.orders.listSuppliers(pharmacyId);
@@ -127,18 +133,22 @@ export class PurchaseOrdersService {
     });
   }
 
-  remove(pharmacyId: string, id: string) {
+  remove(pharmacyId: string, id: string, userId: string) {
     return this.transactions.run(async (tx) => {
-      await this.lockWithStatus(pharmacyId, id, 'draft', tx);
+      const order = await this.lockWithStatus(pharmacyId, id, 'draft', tx);
+      const items = await this.orders.items(id, tx);
       await this.orders.delete(id, tx);
+      await this.record(pharmacyId, userId, 'order.delete', id, { status: 'deleted', supplierId: order.supplierId, items: items.length }, tx);
     });
   }
 
-  send(pharmacyId: string, id: string) {
+  send(pharmacyId: string, id: string, userId: string) {
     return this.transactions.run(async (tx) => {
-      await this.lockWithStatus(pharmacyId, id, 'draft', tx);
-      if (!(await this.orders.items(id, tx)).length) throw new ConflictException('Add at least one item before sending');
+      const order = await this.lockWithStatus(pharmacyId, id, 'draft', tx);
+      const items = await this.orders.items(id, tx);
+      if (!items.length) throw new ConflictException('Add at least one item before sending');
       await this.orders.update(id, { status: 'sent', sentAt: new Date() }, tx);
+      await this.record(pharmacyId, userId, 'order.send', id, { status: 'sent', supplierId: order.supplierId, items: items.length }, tx);
       return this.get(pharmacyId, id, tx);
     });
   }
@@ -170,6 +180,14 @@ export class PurchaseOrdersService {
         await this.orders.updateItem(id, item.id, { receivedQuantity: line.quantity, batchId: batch.id }, tx);
       }
       await this.orders.update(id, { status: 'received', receivedAt: new Date() }, tx);
+      await this.record(
+        pharmacyId,
+        userId,
+        'order.receive',
+        id,
+        { status: 'received', lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, batchNumber: l.batchNumber })) },
+        tx,
+      );
       return this.get(pharmacyId, id, tx);
     });
   }
