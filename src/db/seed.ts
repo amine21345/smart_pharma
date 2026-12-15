@@ -179,6 +179,9 @@ async function main() {
           LOCATIONS.map((l) => l.name),
         ),
       ); // cascades to everything inside
+      // Recreate the demo accounts with new ids: an older row with the same email (and any token or
+      // membership it had) must not inherit the seeded roles. Every FK to users is cascade or set null.
+      if (process.env.SEED_PASSWORD) await tx.delete(users).where(sql`${users.email} like '%@demo.local'`);
       const seeded: {
         pharmacyId: string;
         name: string;
