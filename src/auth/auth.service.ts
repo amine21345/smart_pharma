@@ -53,7 +53,7 @@ export class AuthService {
       }),
       this.pharmacies.listForUser(userId),
     ]);
-    return { user, pharmacies: memberships.map(({ pharmacy, role }) => ({ ...pharmacy, role })) };
+    return { user, pharmacies: memberships.map(({ pharmacy, ...member }) => ({ ...pharmacy, ...member })) };
   }
 
   private sign(userId: string) {

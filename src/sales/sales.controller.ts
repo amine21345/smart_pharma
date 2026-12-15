@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
@@ -22,6 +23,7 @@ import {
 import {
   CreateReturnDto,
   CreateSaleDto,
+  EmailReceiptDto,
   ImportQuery,
   ListSalesQuery,
   SummaryQuery,
@@ -87,6 +89,18 @@ export class SalesController {
       file.buffer.toString('utf8'),
       q.dryRun,
     );
+  }
+
+  /** Any member: the receipt as HTML to an address typed at the counter (not stored). */
+  @Post(':saleId/email')
+  @HttpCode(204)
+  emailReceipt(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('saleId', ParseUUIDPipe) saleId: string,
+    @Body() dto: EmailReceiptDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.sales.emailReceipt(pharmacyId, saleId, dto.to, user.id);
   }
 
   @Post(':saleId/void')

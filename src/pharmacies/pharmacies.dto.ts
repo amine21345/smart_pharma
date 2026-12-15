@@ -93,3 +93,8 @@ export class AddMemberDto {
   @IsIn(memberRole.enumValues)
   role: Role;
 }
+
+export class EmailDigestDto {
+  @IsBoolean()
+  emailDigest: boolean;
+}

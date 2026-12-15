@@ -39,6 +39,7 @@ export const movementType = pgEnum('movement_type', [
   'adjust',
   'return',
   'expire',
+  'transfer', // phase 15: - out of the sending pharmacy's batch, + into the receiving one's
 ]);
 // Why stock was lost or corrected (write-offs, counts); null for receive/sale/return movements.
 export const movementCategory = pgEnum('movement_category', [
@@ -80,9 +81,11 @@ export const pharmacies = pgTable(
       .default(10), // above it: owner/pharmacist only
     safetyStockFromRange: boolean().notNull().default(false), // auto safety stock = forecast high − point over the lead time (else 0.5 × 7-day forecast)
     lastReceiptNumber: integer().notNull().default(0), // receipt counter: incremented (row-locked) inside each sale's transaction, so no gaps
+    organizationId: uuid().references(() => organizations.id, { onDelete: 'set null' }), // phase 15; null = a single pharmacy
     createdAt: createdAt(),
   },
   (t) => [
+    index().on(t.organizationId),
     check(
       'pharmacies_expiry_warning_days_range',
       sql`${t.expiryWarningDays} between 1 and 365`,
@@ -111,6 +114,7 @@ export const pharmacyMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: memberRole().notNull(),
+    emailDigest: boolean().notNull().default(false), // phase 14: daily email digest, opt-in per member
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.pharmacyId, t.userId] })],
@@ -411,6 +415,8 @@ export const purchaseOrders = pgTable(
       .notNull()
       .references(() => pharmacies.id, { onDelete: 'cascade' }),
     supplierId: uuid().references(() => suppliers.id), // no action, not restrict: checked at statement end, so deleting a pharmacy cascades cleanly
+    // phase 15 group order: set = lines may belong to any pharmacy of the org (delivery split); pharmacyId = the lead pharmacy
+    organizationId: uuid().references(() => organizations.id, { onDelete: 'set null' }),
     status: purchaseOrderStatus().notNull().default('draft'),
     note: text(),
     createdBy: uuid().references(() => users.id, { onDelete: 'set null' }),
@@ -419,7 +425,7 @@ export const purchaseOrders = pgTable(
     expectedAt: timestamp({ withTimezone: true }), // set on send: sentAt + the longest promised lead time among its lines
     receivedAt: timestamp({ withTimezone: true }),
   },
-  (t) => [index().on(t.pharmacyId, t.createdAt)],
+  (t) => [index().on(t.pharmacyId, t.createdAt), index().on(t.organizationId)],
 );
 
 export const purchaseOrderItems = pgTable(
@@ -461,12 +467,14 @@ export const stockMovements = pgTable(
     stockCountId: uuid().references(() => stockCounts.id, {
       onDelete: 'set null',
     }), // the approved count that made this adjustment
+    transferId: uuid().references(() => transfers.id, { onDelete: 'set null' }), // phase 15: both halves of a transfer
     createdAt: createdAt(),
   },
   (t) => [
     index().on(t.batchId, t.createdAt),
     index().on(t.saleId),
     index().on(t.stockCountId),
+    index().on(t.transferId),
   ],
 );
 
@@ -654,4 +662,79 @@ export const alertReads = pgTable(
     seenKeys: text().array().notNull(),
   },
   (t) => [primaryKey({ columns: [t.pharmacyId, t.userId] })],
+);
+
+// Multi-pharmacy organizations (plans/phase-15-multi-pharmacy.md). Org roles sit on top of the per-pharmacy
+// roles: org_viewer reads every pharmacy of the org, org_admin also attaches pharmacies, adds members, groups orders.
+export const orgRole = pgEnum('org_role', ['org_admin', 'org_viewer']);
+
+export const organizations = pgTable('organizations', {
+  id: id(),
+  name: text().notNull(),
+  createdBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+});
+
+export const organizationMembers = pgTable(
+  'organization_members',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: orgRole().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.userId] }), index().on(t.userId)],
+);
+
+export const transferStatus = pgEnum('transfer_status', ['requested', 'shipped', 'received', 'cancelled']);
+
+// Stock moved between two pharmacies of one org: requested by the receiver, `transfer` -qty out of one batch
+// at ship, +qty into a batch with the same number and expiry at receive.
+export const transfers = pgTable(
+  'transfers',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    fromPharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    toPharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    fromMedicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
+    toMedicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
+    quantity: quantity().notNull(),
+    status: transferStatus().notNull().default('requested'),
+    note: text(),
+    // set at ship: the batch it left, snapshotted so the receiver gets the same number, expiry and cost
+    fromBatchId: uuid().references(() => batches.id, { onDelete: 'set null' }),
+    batchNumber: text(),
+    expiryDate: date({ mode: 'string' }),
+    unitCost: numeric({ precision: 10, scale: 2 }),
+    toBatchId: uuid().references(() => batches.id, { onDelete: 'set null' }), // set at receive
+    requestedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    shippedAt: timestamp({ withTimezone: true }),
+    receivedAt: timestamp({ withTimezone: true }),
+    cancelledAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    index().on(t.fromPharmacyId, t.createdAt),
+    index().on(t.toPharmacyId, t.createdAt),
+    index().on(t.organizationId, t.createdAt),
+    index().on(t.fromMedicineId),
+    index().on(t.toMedicineId),
+    check('transfers_quantity_positive', sql`${t.quantity} > 0`),
+    check('transfers_two_pharmacies', sql`${t.fromPharmacyId} <> ${t.toPharmacyId}`),
+  ],
 );

@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import { AddMemberDto, ChangeRoleDto, UpdatePharmacyDto } from './pharmacies.dto.js';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { AddMemberDto, ChangeRoleDto, EmailDigestDto, UpdatePharmacyDto } from './pharmacies.dto.js';
 import { PharmaciesService } from './pharmacies.service.js';
 import { PharmacyAccessGuard, type PharmacyRequest, Roles } from './pharmacy-access.guard.js';
 
@@ -17,6 +17,12 @@ export class PharmaciesController {
   @Roles('owner')
   update(@Param('pharmacyId') id: string, @Body() dto: UpdatePharmacyDto, @Req() req: PharmacyRequest) {
     return this.pharmacies.update(id, dto, req.user.id);
+  }
+
+  /** Any member opts themselves in or out of the daily email digest. */
+  @Put('email-digest')
+  emailDigest(@Param('pharmacyId') id: string, @Body() dto: EmailDigestDto, @Req() req: PharmacyRequest) {
+    return this.pharmacies.setEmailDigest(id, req.user.id, dto.emailDigest);
   }
 
   @Get('members')

@@ -1,0 +1,1 @@
+ALTER TABLE "pharmacy_members" ADD COLUMN "email_digest" boolean DEFAULT false NOT NULL;

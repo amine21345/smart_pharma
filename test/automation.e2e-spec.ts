@@ -19,12 +19,14 @@ describe('Automation (e2e)', () => {
       'refresh_forecasts:ok', // no medicines: nothing to refresh, nothing failed
       'detect_anomalies:ok',
       'live_accuracy:ok',
+      'email_digest:ok', // nobody opted in
     ]);
     expect(runs[0].counts).toEqual({ refreshed: 0, failed: 0 });
     expect(runs[1].counts).toMatchObject({ days: 90, created: 0 });
+    expect(runs[3].counts).toEqual({ optedIn: 0, sent: 0 });
 
     const listed = (await api.get(`${base}/jobs`).expect(200)).body;
-    expect(listed).toHaveLength(3);
+    expect(listed).toHaveLength(4);
     expect(listed[0]).toMatchObject({ pharmacyId: owner.pharmacyId, status: 'ok', error: null });
     expect(new Date(listed[0].finishedAt) >= new Date(listed[0].startedAt)).toBe(true);
 
@@ -74,5 +76,27 @@ describe('Automation (e2e)', () => {
     expect(next.alerts.find((a) => a.unread)?.medicineName).toBe('Never stocked');
 
     await t.api(owner.token).post(`${base}/notifications/seen`).send({ keys: 'nope' }).expect(400);
+  });
+
+  it('emails the digest to opted-in members only, and only when there is something to report', async () => {
+    const owner = await t.register('digest-owner');
+    const base = `/pharmacies/${owner.pharmacyId}`;
+    const api = t.api(owner.token);
+    const staff = await t.register('digest-staff');
+    const other = await t.register('digest-other');
+    await api.post(`${base}/members`).send({ email: staff.email, role: 'staff' }).expect(201);
+    await api.post(`${base}/members`).send({ email: other.email, role: 'pharmacist' }).expect(201);
+    const digest = async () => (await api.post(`${base}/jobs/run`).expect(200)).body.find((r: { job: string }) => r.job === 'email_digest');
+
+    // Staff opts in themselves (not owner-only); the pharmacist stays out.
+    await t.api(staff.token).put(`${base}/email-digest`).send({ emailDigest: true }).expect(200, { emailDigest: true });
+    await t.api(staff.token).put(`${base}/email-digest`).send({ emailDigest: 'yes' }).expect(400);
+    const me = (await t.api(staff.token).get('/auth/me').expect(200)).body;
+    expect(me.pharmacies.find((p: { id: string }) => p.id === owner.pharmacyId).emailDigest).toBe(true);
+
+    expect(await digest()).toMatchObject({ status: 'ok', counts: { optedIn: 1, sent: 0 } }); // nothing to report
+
+    await api.post(`${base}/medicines`).send({ name: 'Digest out', sellingPrice: 5 }).expect(201); // out of stock: critical
+    expect(await digest()).toMatchObject({ status: 'ok', counts: { optedIn: 1, sent: 1 } });
   });
 });

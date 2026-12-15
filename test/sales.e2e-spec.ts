@@ -224,4 +224,15 @@ describe('Sales (e2e)', () => {
       expect(res.body).toEqual({ valid: melted.length - 1, errors: [] });
     },
   );
+
+  it('emails a receipt; the audit keeps the sale, not the address', async () => {
+    const { base, api, med } = await setup('receipt-mail');
+    await api.post(`${base}/medicines/${med.id}/batches`).send({ batchNumber: 'R1', expiryDate: inDays(100), quantity: 5 }).expect(201);
+    const sale = (await api.post(`${base}/sales`).send({ items: [{ medicineId: med.id, quantity: 1 }] }).expect(201)).body;
+    await api.post(`${base}/sales/${sale.id}/email`).send({ to: 'not-an-email' }).expect(400);
+    await api.post(`${base}/sales/${sale.id}/email`).send({ to: 'customer@example.test' }).expect(204);
+    const audit = (await api.get(`${base}/audit?action=sale.email_receipt`).expect(200)).body.items;
+    expect(audit).toMatchObject([{ entity: 'sale', entityId: sale.id, before: null, after: null }]);
+    expect(JSON.stringify(audit)).not.toContain('customer@example.test');
+  });
 });

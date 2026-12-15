@@ -146,6 +146,12 @@ export class PharmaciesService {
     };
   }
 
+  /** Any member, for themselves: the daily email digest (phase 14). */
+  async setEmailDigest(pharmacyId: string, userId: string, emailDigest: boolean) {
+    await this.pharmacies.setEmailDigest(pharmacyId, userId, emailDigest);
+    return { emailDigest };
+  }
+
   listForUser(userId: string) {
     return this.pharmacies.listForUser(userId);
   }

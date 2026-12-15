@@ -127,6 +127,20 @@
       "when": 1797349274241,
       "tag": "0017_automation",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797353397427,
+      "tag": "0018_email_digest",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797353696194,
+      "tag": "0019_multi_pharmacy",
+      "breakpoints": true
     }
   ]
 }

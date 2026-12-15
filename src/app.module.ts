@@ -10,13 +10,17 @@ import { DashboardModule } from './dashboard/dashboard.module.js';
 import { DbModule } from './db/db.module.js';
 import { ForecastingModule } from './forecasting/forecasting.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
+import { InvoicesModule } from './invoices/invoices.module.js';
+import { MailModule } from './mail/mail.module.js';
 import { MedicinesModule } from './medicines/medicines.module.js';
+import { OrganizationsModule } from './organizations/organizations.module.js';
 import { PharmaciesModule } from './pharmacies/pharmacies.module.js';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module.js';
 import { ReplenishmentModule } from './replenishment/replenishment.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { SalesModule } from './sales/sales.module.js';
 import { StockCountsModule } from './stock-counts/stock-counts.module.js';
+import { TransfersModule } from './transfers/transfers.module.js';
 import { UsersModule } from './users/users.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -33,6 +37,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     DbModule,
     AuditModule,
+    MailModule,
     UsersModule,
     PharmaciesModule,
     AuthModule,
@@ -47,8 +52,11 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     StockCountsModule,
     ReportsModule,
     AnomaliesModule,
+    TransfersModule,
+    OrganizationsModule,
     ScheduleModule.forRoot(),
     AutomationModule,
+    InvoicesModule,
   ],
 })
 export class AppModule {}

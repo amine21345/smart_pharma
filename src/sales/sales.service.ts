@@ -10,9 +10,11 @@ import { AuditService } from '../audit/audit.service.js';
 import { CashSessionsService } from '../cash-sessions/cash-sessions.service.js';
 import { Transactions, type Tx } from '../db/db.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
+import { MailService } from '../mail/mail.service.js';
 import type { Role } from '../pharmacies/pharmacies.repository.js';
 import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import { PricingError, priceSale, split, type Discount } from './pricing.js';
+import { receiptHtml } from './receipt-html.js';
 import { validateImport } from './sales-import.js';
 import {
   SalesRepository,
@@ -48,7 +50,22 @@ export class SalesService {
     private readonly pharmacies: PharmaciesService,
     private readonly cashSessions: CashSessionsService,
     private readonly audit: AuditService,
+    private readonly mail: MailService,
   ) {}
+
+  /** Any member. The audit entry says the receipt was emailed, not to whom (data minimization). */
+  async emailReceipt(pharmacyId: string, saleId: string, to: string, userId: string) {
+    const [sale, pharmacy] = await Promise.all([this.get(pharmacyId, saleId), this.pharmacies.get(pharmacyId)]);
+    if (sale.source === 'import') throw new BadRequestException('Imported history has no receipt');
+    await this.mail.send({
+      to,
+      subject: `${pharmacy.name}: receipt #${sale.receiptNumber ?? ''}`.trim(),
+      html: receiptHtml(sale, pharmacy),
+    });
+    await this.transactions.run((tx) =>
+      this.audit.record({ pharmacyId, userId, action: 'sale.email_receipt', entity: 'sale', entityId: saleId }, tx),
+    );
+  }
 
   /**
    * One transaction: price the lines (snapshot of price and tax, discounts), then for each line FEFO

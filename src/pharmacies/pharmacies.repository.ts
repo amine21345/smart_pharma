@@ -69,6 +69,7 @@ export class PharmaciesRepository {
         email: users.email,
         fullName: users.fullName,
         role: pharmacyMembers.role,
+        emailDigest: pharmacyMembers.emailDigest,
         since: pharmacyMembers.createdAt,
       })
       .from(pharmacyMembers)
@@ -93,6 +94,13 @@ export class PharmaciesRepository {
       .where(and(eq(pharmacyMembers.pharmacyId, pharmacyId), eq(pharmacyMembers.userId, userId)));
   }
 
+  async setEmailDigest(pharmacyId: string, userId: string, emailDigest: boolean, tx: Executor = this.db) {
+    await tx
+      .update(pharmacyMembers)
+      .set({ emailDigest })
+      .where(and(eq(pharmacyMembers.pharmacyId, pharmacyId), eq(pharmacyMembers.userId, userId)));
+  }
+
   async removeMember(pharmacyId: string, userId: string, tx: Executor) {
     await tx
       .delete(pharmacyMembers)
@@ -101,7 +109,7 @@ export class PharmaciesRepository {
 
   listForUser(userId: string, tx: Executor = this.db) {
     return tx
-      .select({ pharmacy: pharmacies, role: pharmacyMembers.role })
+      .select({ pharmacy: pharmacies, role: pharmacyMembers.role, emailDigest: pharmacyMembers.emailDigest })
       .from(pharmacyMembers)
       .innerJoin(pharmacies, eq(pharmacies.id, pharmacyMembers.pharmacyId))
       .where(eq(pharmacyMembers.userId, userId))

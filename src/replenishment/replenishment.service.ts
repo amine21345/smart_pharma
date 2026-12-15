@@ -3,6 +3,7 @@ import { ForecastingService } from '../forecasting/forecasting.service.js';
 import { PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
 import { ReplenishmentRepository } from './replenishment.repository.js';
 import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
+import { medicineKey } from '../transfers/transfers.service.js';
 
 const DAY = 86_400_000;
 const STOCKOUT_HORIZON = 30;
@@ -72,6 +73,53 @@ export function pickSupplier<T extends { supplierName: string; unitPrice: number
         (a, b) => a.leadTimeDays - b.leadTimeDays || a.unitPrice - b.unitPrice || a.supplierName.localeCompare(b.supplierName),
       );
   return best ?? null;
+}
+
+/** The same medicine in a sibling pharmacy of the org, as replenishment sees it there. */
+export type TransferSource = {
+  key: string;
+  pharmacyId: string;
+  pharmacyName: string;
+  medicineId: string;
+  stockNow: number;
+  promised: number; // already requested from it, not shipped yet
+  targetStock: number; // its own lead demand + safety stock
+  hasForecast: boolean;
+  unitsAtRisk: number; // its units likely to expire before they sell
+};
+export type TransferSuggestion = NonNullable<ReturnType<typeof pickTransfer>>;
+
+/**
+ * Phase 15: "transfer from B" before ordering. B can spare its surplus (stock above its own target) or, if larger,
+ * the units it will likely see expire, never more than it holds once promised transfers are out. Only siblings
+ * with a forecast count: without one, their target is unknown. Picks the one that can spare the most (ties: name),
+ * for at most `needed` units. Null when nobody can spare a unit.
+ */
+export function pickTransfer(needed: number, sources: TransferSource[]) {
+  const options = sources
+    .filter((s) => s.hasForecast)
+    .map((s) => {
+      const free = round2(s.stockNow - s.promised);
+      const surplus = Math.max(0, Math.floor(round2(free - s.targetStock)));
+      const atRisk = Math.floor(s.unitsAtRisk);
+      return { s, surplus, available: Math.max(0, Math.min(Math.floor(free), Math.max(surplus, atRisk))) };
+    })
+    .filter((o) => o.available > 0)
+    .sort((a, b) => b.available - a.available || a.s.pharmacyName.localeCompare(b.s.pharmacyName));
+  const best = options[0];
+  if (!best || needed <= 0) return null;
+  return {
+    fromPharmacyId: best.s.pharmacyId,
+    fromPharmacyName: best.s.pharmacyName,
+    fromMedicineId: best.s.medicineId,
+    quantity: Math.min(best.available, Math.ceil(needed)),
+    available: best.available,
+    reason: best.available > best.surplus ? ('expiry_risk' as const) : ('surplus' as const),
+    surplus: best.surplus,
+    unitsAtRisk: best.s.unitsAtRisk,
+    theirStock: best.s.stockNow,
+    theirTarget: best.s.targetStock,
+  };
 }
 
 /**
@@ -202,20 +250,54 @@ export class ReplenishmentService {
     private readonly pharmacies: PharmaciesService,
   ) {}
 
-  /** Every live medicine with all the inputs behind its suggestion. Reads saved forecasts only. */
+  /**
+   * Every live medicine with all the inputs behind its suggestion. Reads saved forecasts only.
+   * Phase 15: in an organization, a sibling's spare stock is suggested as a transfer before ordering.
+   */
   async list(pharmacyId: string) {
-    const [meds, batchRows, forecastRows, orders, today, pharmacy, products, stats] =
+    const pharmacy = await this.pharmacies.get(pharmacyId);
+    if (!pharmacy.organizationId) return this.compute(pharmacyId, null);
+    const siblings = await this.replenishment.siblings(pharmacy.organizationId, pharmacyId);
+    // ponytail: recomputes every sibling's suggestions on each list; fine for a handful of locations
+    const sources = (
+      await Promise.all(
+        siblings.map(async (s) => {
+          const [rows, promised] = await Promise.all([this.compute(s.id, null), this.replenishment.transfersPromised(s.id)]);
+          const out = new Map(promised.map((p) => [p.medicineId, p.units]));
+          return rows.map(
+            (r): TransferSource => ({
+              key: r.medicineKey,
+              pharmacyId: s.id,
+              pharmacyName: s.name,
+              medicineId: r.medicineId,
+              stockNow: r.stockNow,
+              promised: out.get(r.medicineId) ?? 0,
+              targetStock: r.targetStock,
+              hasForecast: !!r.forecast,
+              unitsAtRisk: round2(r.expiryRisk.reduce((sum, e) => sum + e.unitsAtRisk, 0)),
+            }),
+          );
+        }),
+      )
+    ).flat();
+    return this.compute(pharmacyId, (key, needed) => pickTransfer(needed, sources.filter((s) => s.key === key)));
+  }
+
+  private async compute(pharmacyId: string, transferFor: ((key: string, needed: number) => TransferSuggestion | null) | null) {
+    const pharmacy = await this.pharmacies.get(pharmacyId);
+    const [meds, batchRows, forecastRows, orders, today, products, stats, incoming] =
       await Promise.all([
         this.replenishment.medicines(pharmacyId),
         this.replenishment.batches(pharmacyId),
         this.replenishment.latestForecasts(pharmacyId),
         this.replenishment.onOrder(pharmacyId),
         this.pharmacies.today(pharmacyId),
-        this.pharmacies.get(pharmacyId),
         this.purchaseOrders.activeProducts(pharmacyId),
         this.purchaseOrders.supplierStats(pharmacyId),
+        pharmacy.organizationId ? this.replenishment.transfersIn(pharmacyId) : [],
       ]);
     const onOrder = new Map(orders.map((o) => [o.medicineId, o.units]));
+    const inTransfer = new Map(incoming.map((o) => [o.medicineId, o.units]));
 
     const items = meds.map((m) => {
       const rows = forecastRows.filter((r) => r.medicineId === m.id);
@@ -249,11 +331,12 @@ export class ReplenishmentService {
       const sum = (bs: typeof stock) =>
         round2(bs.reduce((s, b) => s + b.quantity, 0));
       const ordered = round2(onOrder.get(m.id) ?? 0);
+      const incomingTransfers = round2(inTransfer.get(m.id) ?? 0); // counts like an order already placed
       const flags = demand
         ? simulate(stock, demand, today)
         : { stockout: null, expiryRisk: [] };
-      // The whole calculation for one lead time and one supplier's pack size / MOQ.
-      const calc = (leadTimeDays: number, packSize?: number, minOrderQuantity?: number) => {
+      // The whole calculation for one lead time and one supplier's pack size / MOQ (+ a suggested transfer).
+      const calc = (leadTimeDays: number, packSize?: number, minOrderQuantity?: number, transferUnits = 0) => {
         const usableStock = sum(stock.filter((b) => daysBetween(today, b.expiryDate) > leadTimeDays));
         return {
           usableStock,
@@ -263,7 +346,7 @@ export class ReplenishmentService {
             leadTimeDays,
             safetyOverride: m.safetyStock,
             usableStock,
-            onOrder: ordered,
+            onOrder: ordered + incomingTransfers + transferUnits,
             shelfLifeDays: m.shelfLifeDays,
             packSize,
             minOrderQuantity,
@@ -296,20 +379,29 @@ export class ReplenishmentService {
       // No catalog entry -> phase 9 behaviour: the medicine's lead time, no pack/MOQ rounding.
       const chosen = pickSupplier(options, flags.stockout?.days ?? null);
       const leadTimeDays = chosen?.leadTimeDays ?? m.leadTimeDays;
+      const medicineKeyValue = medicineKey(m);
+      const withoutTransfer = calc(leadTimeDays, chosen?.packSize, chosen?.minOrderQuantity);
+      // Phase 15: transfer from a sibling first; the order covers only what's left
+      const transfer =
+        transferFor && withoutTransfer.neededQuantity > 0 ? transferFor(medicineKeyValue, withoutTransfer.neededQuantity) : null;
+      const main = transfer ? calc(leadTimeDays, chosen?.packSize, chosen?.minOrderQuantity, transfer.quantity) : withoutTransfer;
 
       return {
         medicineId: m.id,
         medicineName: m.name,
+        medicineKey: medicineKeyValue,
         atcCode: m.atcCode,
         stockNow: sum(stock),
         onOrder: ordered,
+        incomingTransfers,
+        transfer: transfer && { ...transfer, orderWithoutTransfer: withoutTransfer.suggestedQuantity },
         leadTimeDays,
         leadTimeSource: chosen?.leadTimeSource ?? ('medicine' as const),
         supplierId: chosen?.supplierId ?? null,
         suppliers: options,
         shelfLifeDays: m.shelfLifeDays,
         forecast,
-        ...calc(leadTimeDays, chosen?.packSize, chosen?.minOrderQuantity),
+        ...main,
         ...flags,
         dismissed:
           !!m.reorderDismissedAt &&

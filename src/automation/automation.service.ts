@@ -3,8 +3,11 @@ import { Cron } from '@nestjs/schedule';
 import { AnomaliesService } from '../anomalies/anomalies.service.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
 import { ForecastingService } from '../forecasting/forecasting.service.js';
+import { MailService } from '../mail/mail.service.js';
+import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import { ReplenishmentService } from '../replenishment/replenishment.service.js';
 import { AutomationRepository } from './automation.repository.js';
+import { digestMails } from './digest.js';
 
 const ANOMALY_DAYS = 90;
 const RUNS_LIMIT = 50;
@@ -28,6 +31,8 @@ export class AutomationService {
     private readonly anomalies: AnomaliesService,
     private readonly forecasting: ForecastingService,
     private readonly dashboard: DashboardService,
+    private readonly pharmacies: PharmaciesService,
+    private readonly mail: MailService,
   ) {}
 
   /**
@@ -60,6 +65,7 @@ export class AutomationService {
       ],
       ['detect_anomalies', () => this.anomalies.detect(pharmacyId, ANOMALY_DAYS)],
       ['live_accuracy', () => this.forecasting.liveAccuracy(pharmacyId)],
+      ['email_digest', () => this.sendDigest(pharmacyId)], // last: after today's forecasts
     ];
     const runs = [];
     for (const [job, fn] of jobs) {
@@ -86,10 +92,33 @@ export class AutomationService {
    * last opened the alerts.
    */
   async notifications(pharmacyId: string, userId: string) {
-    const [alerts, suggestions, seen] = await Promise.all([
+    const [{ critical }, seen] = await Promise.all([this.critical(pharmacyId), this.automation.seenKeys(pharmacyId, userId)]);
+    const seenKeys = new Set(seen);
+    const items = critical.map((a) => {
+      const key = alertKey(a);
+      return { ...a, key, unread: !seenKeys.has(key) };
+    });
+    return { unread: items.filter((a) => a.unread).length, alerts: items };
+  }
+
+  /** Critical alerts + reorder suggestions not dismissed, to every member who opted in; nothing when there is nothing. */
+  async sendDigest(pharmacyId: string) {
+    const members = await this.pharmacies.listMembers(pharmacyId);
+    if (!members.some((m) => m.emailDigest)) return { optedIn: 0, sent: 0 };
+    const [{ critical, suggestions }, pharmacy] = await Promise.all([
+      this.critical(pharmacyId),
+      this.pharmacies.get(pharmacyId),
+    ]);
+    const waiting = suggestions.filter((s) => s.suggestedQuantity > 0 && !s.dismissed);
+    const mails = digestMails(pharmacy.name, members, critical, waiting);
+    for (const m of mails) await this.mail.send(m);
+    return { optedIn: members.filter((m) => m.emailDigest).length, sent: mails.length };
+  }
+
+  private async critical(pharmacyId: string) {
+    const [alerts, suggestions] = await Promise.all([
       this.dashboard.alerts(pharmacyId),
       this.replenishment.list(pharmacyId),
-      this.automation.seenKeys(pharmacyId, userId),
     ]);
     const outOfStock = new Set(alerts.filter((a) => a.type === 'out_of_stock').map((a) => a.medicineId));
     const soon = suggestions.flatMap((s) =>
@@ -106,12 +135,7 @@ export class AutomationService {
           ]
         : [],
     );
-    const seenKeys = new Set(seen);
-    const items = [...alerts.filter(isCritical), ...soon].map((a) => {
-      const key = alertKey(a);
-      return { ...a, key, unread: !seenKeys.has(key) };
-    });
-    return { unread: items.filter((a) => a.unread).length, alerts: items };
+    return { critical: [...alerts.filter(isCritical), ...soon], suggestions };
   }
 
   /** Stores the keys the member was shown: a critical alert not among them is new next time. */

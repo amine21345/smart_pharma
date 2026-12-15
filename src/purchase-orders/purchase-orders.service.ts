@@ -229,8 +229,9 @@ export class PurchaseOrdersService {
       }
       for (const item of items) {
         const line = byId.get(item.id)!;
+        // item.pharmacyId: a group order's line becomes stock in its own location
         const { batch } = await this.inventory.receive(
-          pharmacyId,
+          item.pharmacyId,
           item.medicineId,
           {
             batchNumber: line.batchNumber,
@@ -245,16 +246,74 @@ export class PurchaseOrdersService {
         await this.orders.updateItem(id, item.id, { receivedQuantity: line.quantity, batchId: batch.id }, tx);
       }
       await this.orders.update(id, { status: 'received', receivedAt: new Date() }, tx);
-      await this.record(
-        pharmacyId,
-        userId,
-        'order.receive',
-        id,
-        { status: 'received', lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, batchNumber: l.batchNumber })) },
-        tx,
-      );
+      // one entry per pharmacy that got stock (only the order's own pharmacy unless it's a group order)
+      for (const p of new Set([pharmacyId, ...items.map((i) => i.pharmacyId)])) {
+        const mine = items.filter((i) => i.pharmacyId === p || p === pharmacyId).map((i) => i.id);
+        await this.record(
+          p,
+          userId,
+          'order.receive',
+          id,
+          {
+            status: 'received',
+            ...(p !== pharmacyId && { groupOrderOf: pharmacyId }),
+            lines: lines.filter((l) => mine.includes(l.itemId)).map((l) => ({ itemId: l.itemId, quantity: l.quantity, batchNumber: l.batchNumber })),
+          },
+          tx,
+        );
+      }
       return this.get(pharmacyId, id, tx);
     });
+  }
+
+  /**
+   * Group purchasing (phase 15): the draft orders `orderIds` (accepted suggestions of several pharmacies of the
+   * org) become one draft group order held by `leadPharmacyId`. Lines keep their own pharmacy's medicine, so
+   * receiving puts the stock in each location (the delivery split). The source drafts are deleted.
+   */
+  createGroup(organizationId: string, leadPharmacyId: string, orgPharmacyIds: string[], orderIds: string[], userId: string) {
+    return this.transactions.run(async (tx) => {
+      const sources = await this.orders.lockDrafts(orderIds, orgPharmacyIds, tx);
+      if (sources.length !== new Set(orderIds).size) {
+        throw new NotFoundException('Every order must be a draft of a pharmacy of this organization');
+      }
+      const order = await this.orders.create({ pharmacyId: leadPharmacyId, organizationId, createdBy: userId }, tx);
+      let lines = 0;
+      for (const s of sources) {
+        for (const item of await this.orders.items(s.id, tx)) {
+          await this.orders.addItem(order.id, item.medicineId, item.quantity, item.unitCost, tx); // same medicine twice -> summed
+          lines++;
+        }
+        await this.orders.delete(s.id, tx);
+        await this.record(s.pharmacyId, userId, 'order.grouped', s.id, { status: 'grouped', groupOrderId: order.id }, tx);
+      }
+      await this.record(
+        leadPharmacyId,
+        userId,
+        'order.group_create',
+        order.id,
+        { status: 'draft', organizationId, fromOrders: sources.map((s) => ({ id: s.id, pharmacyId: s.pharmacyId })), lines },
+        tx,
+      );
+      return this.get(leadPharmacyId, order.id, tx);
+    });
+  }
+
+  /** Draft orders of these pharmacies that a group order could combine. */
+  drafts(pharmacyIds: string[]) {
+    return pharmacyIds.length ? this.orders.drafts(pharmacyIds) : Promise.resolve([]);
+  }
+
+  /** The org's group orders, one entry per order with its delivery split. */
+  async groupOrders(organizationId: string) {
+    const rows = await this.orders.groupOrders(organizationId);
+    const byOrder = new Map<string, { id: string; status: PurchaseOrderStatus; leadPharmacyId: string; supplierName: string | null; createdAt: Date; split: { pharmacyId: string; pharmacyName: string; lines: number; units: number }[] }>();
+    for (const r of rows) {
+      const o = byOrder.get(r.id) ?? { id: r.id, status: r.status, leadPharmacyId: r.leadPharmacyId, supplierName: r.supplierName, createdAt: r.createdAt, split: [] };
+      o.split.push({ pharmacyId: r.pharmacyId, pharmacyName: r.pharmacyName, lines: r.lines, units: round2(r.units) });
+      byOrder.set(r.id, o);
+    }
+    return [...byOrder.values()];
   }
 
   private async lockWithStatus(pharmacyId: string, id: string, status: PurchaseOrderStatus, tx: Tx) {

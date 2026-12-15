@@ -1,7 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, countDistinct, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
-import { batches, medicines, pharmacyDayStart, pharmacyToday, purchaseOrderItems, purchaseOrders, supplierProducts, suppliers } from '../db/schema.js';
+import {
+  batches,
+  medicines,
+  pharmacies,
+  pharmacyDayStart,
+  pharmacyToday,
+  purchaseOrderItems,
+  purchaseOrders,
+  supplierProducts,
+  suppliers,
+} from '../db/schema.js';
 
 export type Supplier = typeof suppliers.$inferSelect;
 export type SupplierChanges = Partial<Pick<Supplier, 'name' | 'phone' | 'email'>>;
@@ -176,6 +186,13 @@ export class PurchaseOrdersRepository {
       .orderBy(desc(purchaseOrders.createdAt));
   }
 
+  /** Draft, non-group orders of these pharmacies: what a group order can combine. */
+  drafts(pharmacyIds: string[], tx: Executor = this.db) {
+    return this.headers(tx)
+      .where(and(inArray(purchaseOrders.pharmacyId, pharmacyIds), eq(purchaseOrders.status, 'draft'), isNull(purchaseOrders.organizationId)))
+      .orderBy(desc(purchaseOrders.createdAt));
+  }
+
   async find(pharmacyId: string, id: string, tx: Executor = this.db) {
     const [row] = await this.headers(tx).where(and(eq(purchaseOrders.id, id), eq(purchaseOrders.pharmacyId, pharmacyId)));
     return row;
@@ -200,6 +217,7 @@ export class PurchaseOrdersRepository {
         and(
           eq(purchaseOrders.pharmacyId, pharmacyId),
           eq(purchaseOrders.status, 'draft'),
+          isNull(purchaseOrders.organizationId), // accepting a suggestion never lands in a group order
           supplierId ? eq(purchaseOrders.supplierId, supplierId) : isNull(purchaseOrders.supplierId),
         ),
       )
@@ -228,6 +246,9 @@ export class PurchaseOrdersRepository {
         id: purchaseOrderItems.id,
         medicineId: purchaseOrderItems.medicineId,
         medicineName: medicines.name,
+        // the medicine's pharmacy: the order's own, or (group order) the location this line is delivered to
+        pharmacyId: medicines.pharmacyId,
+        pharmacyName: pharmacies.name,
         quantity: purchaseOrderItems.quantity,
         unitCost: purchaseOrderItems.unitCost,
         receivedQuantity: purchaseOrderItems.receivedQuantity,
@@ -237,9 +258,50 @@ export class PurchaseOrdersRepository {
       })
       .from(purchaseOrderItems)
       .innerJoin(medicines, eq(medicines.id, purchaseOrderItems.medicineId))
+      .innerJoin(pharmacies, eq(pharmacies.id, medicines.pharmacyId))
       .leftJoin(batches, eq(batches.id, purchaseOrderItems.batchId))
       .where(eq(purchaseOrderItems.purchaseOrderId, orderId))
-      .orderBy(asc(medicines.name));
+      .orderBy(asc(pharmacies.name), asc(medicines.name));
+  }
+
+  /** Draft, non-group orders among `ids` that belong to one of `pharmacyIds`, locked (group order creation). */
+  lockDrafts(ids: string[], pharmacyIds: string[], tx: Executor) {
+    return tx
+      .select()
+      .from(purchaseOrders)
+      .where(
+        and(
+          inArray(purchaseOrders.id, ids),
+          inArray(purchaseOrders.pharmacyId, pharmacyIds),
+          eq(purchaseOrders.status, 'draft'),
+          isNull(purchaseOrders.organizationId),
+        ),
+      )
+      .for('update');
+  }
+
+  /** Group orders of the organization (any status), newest first, with the units per delivery pharmacy. */
+  groupOrders(organizationId: string, tx: Executor = this.db) {
+    return tx
+      .select({
+        id: purchaseOrders.id,
+        status: purchaseOrders.status,
+        leadPharmacyId: purchaseOrders.pharmacyId,
+        supplierName: suppliers.name,
+        createdAt: purchaseOrders.createdAt,
+        pharmacyId: medicines.pharmacyId,
+        pharmacyName: pharmacies.name,
+        lines: sql<number>`count(${purchaseOrderItems.id})`.mapWith(Number),
+        units: sql<number>`coalesce(sum(${purchaseOrderItems.quantity}), 0)`.mapWith(Number),
+      })
+      .from(purchaseOrders)
+      .leftJoin(suppliers, eq(suppliers.id, purchaseOrders.supplierId))
+      .innerJoin(purchaseOrderItems, eq(purchaseOrderItems.purchaseOrderId, purchaseOrders.id))
+      .innerJoin(medicines, eq(medicines.id, purchaseOrderItems.medicineId))
+      .innerJoin(pharmacies, eq(pharmacies.id, medicines.pharmacyId))
+      .where(eq(purchaseOrders.organizationId, organizationId))
+      .groupBy(purchaseOrders.id, suppliers.name, medicines.pharmacyId, pharmacies.name)
+      .orderBy(desc(purchaseOrders.createdAt), asc(pharmacies.name));
   }
 
   /** Adds `quantity` to the line for this medicine, creating it if needed. */
@@ -278,6 +340,8 @@ export class PurchaseOrdersRepository {
       .select({
         id: purchaseOrders.id,
         status: purchaseOrders.status,
+        pharmacyId: purchaseOrders.pharmacyId,
+        organizationId: purchaseOrders.organizationId, // set = group order (phase 15)
         supplierId: purchaseOrders.supplierId,
         supplierName: suppliers.name,
         note: purchaseOrders.note,

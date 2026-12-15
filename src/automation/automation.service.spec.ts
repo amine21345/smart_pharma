@@ -1,6 +1,8 @@
 import type { AnomaliesService } from '../anomalies/anomalies.service.js';
 import type { DashboardService } from '../dashboard/dashboard.service.js';
 import type { ForecastingService } from '../forecasting/forecasting.service.js';
+import type { MailService } from '../mail/mail.service.js';
+import type { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import type { ReplenishmentService } from '../replenishment/replenishment.service.js';
 import type { AutomationRepository, NewJobRun } from './automation.repository.js';
 import { AutomationService } from './automation.service.js';
@@ -32,6 +34,8 @@ function setup(failing: { pharmacy?: string; job?: 'forecasts' | 'anomalies' } =
     anomalies as unknown as AnomaliesService,
     forecasting as unknown as ForecastingService,
     {} as DashboardService,
+    { listMembers: async () => [] } as unknown as PharmaciesService,
+    {} as MailService,
   );
   return { service, rows };
 }
@@ -39,10 +43,10 @@ function setup(failing: { pharmacy?: string; job?: 'forecasts' | 'anomalies' } =
 const summary = (rows: NewJobRun[]) => rows.map((r) => `${r.pharmacyId} ${r.job} ${r.status}`);
 
 describe('AutomationService.nightly', () => {
-  it('runs the three jobs for every pharmacy and records each as ok', async () => {
+  it('runs the four jobs for every pharmacy and records each as ok', async () => {
     const { service, rows } = setup();
     await service.nightly();
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(12);
     expect(rows.every((r) => r.status === 'ok' && r.error === null)).toBe(true);
     expect(rows[1].counts).toEqual({ days: 90, flagged: 1, created: 1 });
   });
@@ -50,13 +54,14 @@ describe('AutomationService.nightly', () => {
   it('records a failed job and still runs the next jobs and pharmacies', async () => {
     const { service, rows } = setup({ pharmacy: 'p2', job: 'anomalies' });
     await service.nightly();
-    expect(summary(rows).slice(3, 6)).toEqual([
+    expect(summary(rows).slice(4, 8)).toEqual([
       'p2 refresh_forecasts ok',
       'p2 detect_anomalies failed',
       'p2 live_accuracy ok',
+      'p2 email_digest ok',
     ]);
-    expect(rows[4]).toMatchObject({ counts: null, error: 'boom' });
-    expect(rows).toHaveLength(9);
+    expect(rows[5]).toMatchObject({ counts: null, error: 'boom' });
+    expect(rows).toHaveLength(12);
   });
 
   it('marks forecasts failed when none could be refreshed (ml-service down)', async () => {
@@ -94,6 +99,8 @@ describe('AutomationService.notifications', () => {
       {} as AnomaliesService,
       {} as ForecastingService,
       { alerts: async () => alerts } as unknown as DashboardService,
+      {} as PharmaciesService,
+      {} as MailService,
     );
     const n = await service.notifications('p', 'u');
     expect(n.alerts.map((a) => [a.key, a.unread])).toEqual([

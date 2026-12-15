@@ -1,13 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
 import {
   batches,
   batchIsUsable as usable,
   forecasts,
   medicines,
+  pharmacies,
   purchaseOrderItems,
   purchaseOrders,
+  transfers,
 } from '../db/schema.js';
 
 // Read-only aggregates over other features' tables, like DashboardRepository.
@@ -21,6 +23,7 @@ export class ReplenishmentRepository {
         id: medicines.id,
         name: medicines.name,
         atcCode: medicines.atcCode,
+        gtin: medicines.gtin,
         leadTimeDays: medicines.leadTimeDays,
         safetyStock: medicines.safetyStock,
         shelfLifeDays: medicines.shelfLifeDays,
@@ -69,7 +72,7 @@ export class ReplenishmentRepository {
       );
   }
 
-  /** Units on draft + sent purchase orders, per medicine. */
+  /** Units on draft + sent purchase orders, per medicine (by the medicine's pharmacy, so group order lines count too). */
   onOrder(pharmacyId: string, tx: Executor = this.db) {
     return tx
       .select({
@@ -78,8 +81,36 @@ export class ReplenishmentRepository {
       })
       .from(purchaseOrderItems)
       .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderItems.purchaseOrderId))
-      .where(and(eq(purchaseOrders.pharmacyId, pharmacyId), inArray(purchaseOrders.status, ['draft', 'sent'])))
+      .innerJoin(medicines, eq(medicines.id, purchaseOrderItems.medicineId))
+      .where(and(eq(medicines.pharmacyId, pharmacyId), inArray(purchaseOrders.status, ['draft', 'sent'])))
       .groupBy(purchaseOrderItems.medicineId);
+  }
+
+  /** Phase 15: units coming in by transfer (requested or shipped), per medicine of this pharmacy. */
+  transfersIn(pharmacyId: string, tx: Executor = this.db) {
+    return tx
+      .select({ medicineId: transfers.toMedicineId, units: sql<number>`sum(${transfers.quantity})`.mapWith(Number) })
+      .from(transfers)
+      .where(and(eq(transfers.toPharmacyId, pharmacyId), inArray(transfers.status, ['requested', 'shipped'])))
+      .groupBy(transfers.toMedicineId);
+  }
+
+  /** Units other pharmacies asked this one for and it hasn't shipped yet: already promised, not spare. */
+  transfersPromised(pharmacyId: string, tx: Executor = this.db) {
+    return tx
+      .select({ medicineId: transfers.fromMedicineId, units: sql<number>`sum(${transfers.quantity})`.mapWith(Number) })
+      .from(transfers)
+      .where(and(eq(transfers.fromPharmacyId, pharmacyId), eq(transfers.status, 'requested')))
+      .groupBy(transfers.fromMedicineId);
+  }
+
+  /** The other pharmacies of the organization. */
+  siblings(organizationId: string, pharmacyId: string, tx: Executor = this.db) {
+    return tx
+      .select({ id: pharmacies.id, name: pharmacies.name })
+      .from(pharmacies)
+      .where(and(eq(pharmacies.organizationId, organizationId), ne(pharmacies.id, pharmacyId)))
+      .orderBy(asc(pharmacies.name));
   }
 
   /** Returns undefined when the medicine isn't a live one of the pharmacy. */

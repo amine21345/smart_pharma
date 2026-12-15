@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsEmail,
   IsIn,
   IsInt,
   IsISO8601,
@@ -155,4 +156,10 @@ export class ImportQuery {
   @Transform(({ value }) => value !== 'false' && value !== false)
   @IsBoolean()
   dryRun: boolean = true;
+}
+
+export class EmailReceiptDto {
+  @IsEmail()
+  @MaxLength(254)
+  to: string;
 }

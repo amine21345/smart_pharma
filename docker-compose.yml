@@ -25,6 +25,7 @@ services:
     environment:
       DATABASE_URL: postgres://smartpharma:smartpharma@db:5432/smartpharma
       ML_SERVICE_URL: http://ml:8000
+      SMTP_URL: smtp://mailpit:1025 # digest + emailed receipts land in Mailpit (http://127.0.0.1:8025)
     ports:
       - '3001:3001'
     depends_on:
@@ -45,6 +46,14 @@ services:
       - ../ml-service/artifacts:/app/artifacts:ro
     ports:
       - '127.0.0.1:8000:8000' # dev only; stop a local `uvicorn --port 8000` first
+
+  # Local inbox for the daily digest and emailed receipts: set SMTP_URL=smtp://127.0.0.1:1025 in .env,
+  # then read mail at http://127.0.0.1:8025. Catches everything; nothing reaches a real address.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - '127.0.0.1:1025:1025' # SMTP
+      - '127.0.0.1:8025:8025' # web inbox
 
 volumes:
   pgdata:

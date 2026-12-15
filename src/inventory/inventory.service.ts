@@ -25,6 +25,7 @@ const SIGN: Record<MovementType, 1 | -1 | 0> = {
   return: 0, // - back to the supplier, + back from a voided sale
   expire: -1,
   adjust: 0,
+  transfer: 0, // - out of the sending pharmacy at ship, + into the receiving one at receive
 };
 
 export type MoveInput = {
@@ -37,6 +38,7 @@ export type MoveInput = {
   userId?: string;
   saleId?: string;
   stockCountId?: string;
+  transferId?: string;
   /** Take out at most what the batch holds instead of refusing (stock counts). */
   clampToStock?: boolean;
 };
@@ -134,6 +136,7 @@ export class InventoryService {
           userId: input.userId,
           saleId: input.saleId,
           stockCountId: input.stockCountId,
+          transferId: input.transferId,
         },
         t,
       );
@@ -152,6 +155,7 @@ export class InventoryService {
       unitCost?: number;
       location?: string;
       reason?: string;
+      transferId?: string; // phase 15: the receiving half of a transfer (a `transfer` movement, not `receive`)
     },
     userId: string,
     outer?: Tx,
@@ -192,10 +196,11 @@ export class InventoryService {
         {
           pharmacyId,
           batchId: batch.id,
-          type: 'receive',
+          type: data.transferId ? 'transfer' : 'receive',
           quantity: data.quantity,
           reason: data.reason,
           userId,
+          transferId: data.transferId,
         },
         tx,
       );

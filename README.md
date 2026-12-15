@@ -45,6 +45,15 @@ cd ../frontend && pnpm install && pnpm dev                          # 5. fronten
 
 Checks: `http://localhost:3001/api/health` → `{"status":"ok","db":"up"}`, `http://localhost:8000/health` → loaded model versions. Then seed the demo data below and sign in.
 
+**Mail (optional): Mailpit as a local inbox** for the daily digest and emailed receipts. Nothing reaches a real address.
+
+```bash
+docker compose up -d mailpit       # SMTP on 127.0.0.1:1025, inbox at http://127.0.0.1:8025
+# .env: SMTP_URL=smtp://127.0.0.1:1025   (then restart pnpm start:dev: watch doesn't reload .env)
+```
+
+Option A's api container already points at `smtp://mailpit:1025`. Without `SMTP_URL`, mail goes to nodemailer's `jsonTransport`: the API logs the subject and sends nothing. To see a digest: Dashboard → "Email digest" → tick "Send me the daily digest", then "Run now" on the Nightly jobs card (owner), or wait for 02:00. Only members who opted in get one, and only on days with a critical alert or a reorder suggestion waiting.
+
 ## Demo data
 
 Rebuilds only the pharmacy named "Demo Pharmacy (example data)" (the UI shows an "Example data" badge for it): the 8 Kaggle ATC categories as medicines, the Kaggle daily sales as imported history shifted to end yesterday, and generated batches/expiry dates (one medicine each expired, expiring soon, below minimum, out of stock).
