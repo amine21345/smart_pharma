@@ -87,7 +87,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 <ReceiveDeliveryDialog
                   orderId={o.id}
                   // order items carry no barcode: scans and delivery files are matched on the medicine's GTIN
-                  items={await withGtin(receiveItems)}
+                  items={await withGtin(o.items.map((i) => ({ ...i, deliverTo: group ? i.pharmacyName : null })))}
                   today={today(pharmacy.timezone)}
                 />
                 <ReceiveOrderDialog orderId={o.id} items={receiveItems} today={today(pharmacy.timezone)} />

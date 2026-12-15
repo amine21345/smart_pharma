@@ -13,7 +13,8 @@ import { type InvoiceLine, readInvoice } from "@/lib/invoice"
 import { formatQty } from "@/lib/stock"
 import { cn } from "@/lib/utils"
 
-type Item = { id: string; medicineName: string; quantity: number; unitCost: number | string | null; gtin: string | null }
+// deliverTo: a group order's line pharmacy, shown apart so medicineName stays matchable against file names
+type Item = { id: string; medicineName: string; quantity: number; unitCost: number | string | null; gtin: string | null; deliverTo?: string | null }
 type Row = DeliveryRow & { confidence?: InvoiceLine["confidence"] }
 
 // Spaces ignored entirely: OCR often drops the one in "Amoxicilline 1g".
@@ -174,10 +175,13 @@ function DeliveryFields({
           const fid = (name: string) => `${id}-${name}-${item.id}`
           return (
             <fieldset key={item.id} className="rounded-lg border p-4">
-              <legend className="-ml-1 px-1 font-medium">
-                {item.medicineName} <span className="font-normal text-muted-foreground">· {formatQty(item.quantity)} ordered</span>
+              {/* float + w-full keeps a long, wrapping legend inside the box instead of across its border */}
+              <legend className="float-left mb-3 w-full font-medium">
+                {item.medicineName}
+                {item.deliverTo && <span className="font-normal"> → {item.deliverTo}</span>}{" "}
+                <span className="font-normal text-muted-foreground">· {formatQty(item.quantity)} ordered</span>
               </legend>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="clear-both grid gap-3 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor={fid("batchNumber")}>Batch number{check(f("batchNumber"))}</FieldLabel>
                   <Input

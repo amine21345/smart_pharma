@@ -21,6 +21,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "sale.discount": "Discount above the staff limit",
   "sale.void": "Sale voided",
   "sale.return": "Customer return",
+  "sale.email_receipt": "Receipt emailed",
+  "anomaly.resolve": "Flag checked or dismissed",
   "stock.adjust": "Stock adjusted",
   "stock.write_off": "Stock written off",
   "stock.write_off_expired": "Expired stock written off",
