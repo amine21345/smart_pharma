@@ -5,7 +5,6 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { getCurrentPharmacy } from "@/lib/auth"
 import { type JobRun, getJobRuns } from "@/lib/automation"
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
 const SHOWN = 9 // three nights' worth, or three "Run now"s
 const LABELS: Record<string, string> = {
   refresh_forecasts: "Forecasts",
@@ -28,8 +27,10 @@ function summary(r: JobRun) {
 
 /** Owners only (the API answers 403 to others): what the 02:00 run did, plus "Run now". */
 export async function JobRunsCard() {
-  if ((await getCurrentPharmacy()).role !== "owner") return null
+  const pharmacy = await getCurrentPharmacy()
+  if (pharmacy.role !== "owner") return null
   const runs = await getJobRuns()
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   return (
     <Card>
       <CardHeader>

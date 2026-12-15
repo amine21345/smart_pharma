@@ -119,7 +119,8 @@ export async function runAnomalyCheck(): Promise<ActionResult> {
     return { error: err.status === 403 ? ROLE_ERROR : err.message }
   }
   refresh()
-  return { message: result.created ? `${result.created} new to check` : "Nothing new" }
+  // what this run found, not a live count: resolving flags afterwards doesn't change it
+  return { message: result.created ? `Run found ${result.created} new` : "Nothing new" }
 }
 
 /** Owner/pharmacist: checked (with a note on what was found) or dismissed. */

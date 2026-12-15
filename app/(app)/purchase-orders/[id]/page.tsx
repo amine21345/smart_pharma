@@ -31,12 +31,12 @@ export default function PurchaseOrderPage({ params }: PageProps<"/purchase-order
   )
 }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
-const when = (iso: string | null) => (iso ? dateTime.format(new Date(iso)) : "—")
 
 async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id]">["params"] }) {
   const { id } = await params
   const [o, pharmacy, suppliers] = await Promise.all([getPurchaseOrder(id), getCurrentPharmacy(), listSuppliers()])
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
+  const when = (iso: string | null) => (iso ? dateTime.format(new Date(iso)) : "—")
   const draft = o.status === "draft"
   const received = o.status === "received"
   const canSend = pharmacy.role !== "staff" // the backend enforces this too

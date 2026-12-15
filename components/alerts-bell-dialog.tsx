@@ -42,7 +42,7 @@ export function AlertsBellDialog({ unread, alerts }: { unread: number; alerts: C
     <Dialog onOpenChange={onOpenChange}>
       <DialogTrigger
         render={<Button variant="ghost" size="icon-sm" className="relative" />}
-        aria-label={unread ? `${unread} new critical alerts` : "Critical alerts"}
+        aria-label={unread ? `${unread} new critical alert${unread === 1 ? "" : "s"}` : "Critical alerts"}
       >
         <Bell />
         {unread > 0 && (

@@ -13,7 +13,6 @@ import { getCurrentPharmacy } from "@/lib/auth"
 
 export const metadata: Metadata = { title: "Audit trail · SmartPharma" }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
 
 export default function AuditPage({ searchParams }: PageProps<"/audit">) {
   return (
@@ -36,6 +35,7 @@ const str = (v: string | string[] | undefined) => (typeof v === "string" && v ? 
 async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["searchParams"] }) {
   const [sp, pharmacy] = await Promise.all([searchParams, getCurrentPharmacy()])
   if (pharmacy.role !== "owner") redirect("/") // the backend refuses too
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   const filters = { action: str(sp.action), from: str(sp.from), to: str(sp.to), userId: str(sp.userId) }
   const page = Math.max(1, Number(str(sp.page)) || 1)
   const { items, total, pageSize } = await listAudit({ ...filters, page })

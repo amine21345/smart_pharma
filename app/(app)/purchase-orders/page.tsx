@@ -15,8 +15,6 @@ import { formatQty } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Purchase orders · SmartPharma" }
 
-const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" })
-const when = (iso: string | null) => (iso ? date.format(new Date(iso)) : "—")
 
 const LABELS: Record<PurchaseOrderStatus, string> = { draft: "Drafts", sent: "Sent", received: "Received" }
 
@@ -43,7 +41,9 @@ export default function PurchaseOrdersPage({ searchParams }: PageProps<"/purchas
 async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-orders">["searchParams"] }) {
   const sp = await searchParams
   const status = PO_STATUSES.find((s) => s === sp.status) ?? "draft"
-  const orders = await listPurchaseOrders(status)
+  const [orders, pharmacy] = await Promise.all([listPurchaseOrders(status), getCurrentPharmacy()])
+  const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: pharmacy.timezone })
+  const when = (iso: string | null) => (iso ? date.format(new Date(iso)) : "—")
 
   return (
     <div className="flex flex-col gap-4">

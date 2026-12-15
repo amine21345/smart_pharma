@@ -66,7 +66,7 @@ async function Till() {
     <>
       <Header canSeeDay={canSeeDay}>
         <span className="text-sm text-muted-foreground">
-          Till open since {opened} · {session.report.sales.count} sales · {money(session.report.sales.total)} · cash expected{" "}
+          Till open since {opened} · {session.report.sales.count} sale{session.report.sales.count === 1 ? "" : "s"} · {money(session.report.sales.total)} · cash expected{" "}
           {money(session.expectedCash)}
         </span>
         <CloseTillDialog sessionId={session.id} expectedCash={session.expectedCash} currency={pharmacy.currency} />

@@ -45,12 +45,12 @@ export default function MedicinePage({ params }: PageProps<"/inventory/[id]">) {
   )
 }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
 
 async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">["params"] }) {
   const { id } = await params
   const [m, pharmacy] = await Promise.all([getMedicine(id), getCurrentPharmacy()])
   const now = today(pharmacy.timezone)
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   const canManage = pharmacy.role !== "staff" // adjust, delete, prices; the backend enforces this too
   const money = (n: number | null | undefined) => formatMoney(n, pharmacy.currency)
 

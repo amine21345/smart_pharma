@@ -14,7 +14,6 @@ import { formatMoney } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Stock counts · SmartPharma" }
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" })
 
 export default function CountsPage() {
   return (
@@ -32,6 +31,7 @@ export default function CountsPage() {
 async function Counts() {
   const [counts, pharmacy] = await Promise.all([listCounts(), getCurrentPharmacy()])
   const canManage = pharmacy.role !== "staff"
+  const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   const open = counts.find((c) => c.status === "open")
   const medicines = canManage ? (await listAllMedicines()).map((m) => ({ id: m.id, name: m.name })) : []
   const money = (n: number) => formatMoney(n, pharmacy.currency)
