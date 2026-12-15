@@ -1,6 +1,7 @@
 """Internal forecasting API. Only the NestJS backend calls it, with the shared X-API-Key."""
 
 import datetime as dt
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -16,17 +17,35 @@ from ml_service.features import FEATURES, HORIZONS, build_rows
 from ml_service.train import ARTIFACTS, predict_units
 
 BASELINE_DAYS = 7
-models: dict[int, dict] = {}  # horizon -> saved artifact {model, version, ...}
+TOP_DRIVERS = 3
+models: dict[int, dict] = {}  # horizon -> saved artifact {model, version, interval, ...}
+metadata: dict = {}  # artifacts/metadata.json: offline evaluation results
+
+# Plain words for each feature; the two calendar features read as one driver.
+DRIVER_LABELS = {
+    "last_1": "yesterday's sales",
+    "mean_7": "last 7 days' pace",
+    "mean_28": "last 28 days' pace",
+    "std_28": "day-to-day swings",
+    "zero_28": "days without sales lately",
+    "ly_window": "same period last year",
+    "ly_season": "last year's seasonal peak or dip",
+    "season_sin": "time of year",
+    "season_cos": "time of year",
+}
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     folder = Path(os.environ.get("ML_ARTIFACTS_DIR", ARTIFACTS))
     models.clear()
+    metadata.clear()
     # joblib = pickle: only load files our own train.py wrote. Never point this at uploaded/remote files.
     for h in HORIZONS:
         if (path := folder / f"model-h{h}.joblib").exists():
             models[h] = joblib.load(path)
+    if (path := folder / "metadata.json").exists():
+        metadata.update(json.loads(path.read_text()))
     yield
 
 
@@ -58,10 +77,18 @@ class ForecastRequest(BaseModel):
         return v
 
 
+class Driver(BaseModel):
+    label: str
+    units: float  # how much this pushes the forecast up (+) or down (−) vs an average day in training
+
+
 class Forecast(BaseModel):
     horizon: int
     units: float
+    low: float | None = None  # p10–p90 range; None when no trained artifact exists for this horizon
+    high: float | None = None
     method: Literal["model", "baseline"]
+    drivers: list[Driver] = []
 
 
 class ForecastResponse(BaseModel):
@@ -70,9 +97,44 @@ class ForecastResponse(BaseModel):
     forecasts: list[Forecast]
 
 
+def drivers(artifact: dict, row: pd.DataFrame, h: int) -> list[Driver]:
+    """Ridge is linear: contribution = coefficient × scaled feature, converted to units like the forecast."""
+    if artifact.get("kind") != "ridge":
+        return []
+    scaler, ridge = artifact["model"][0], artifact["model"][-1]
+    x = row[FEATURES].to_numpy(dtype=float)[0]
+    contrib = (x - scaler.mean_) / scaler.scale_ * ridge.coef_ * row["scale"].iloc[0] * h
+    by_label: dict[str, float] = {}
+    for f, c in zip(FEATURES, contrib):
+        by_label[DRIVER_LABELS[f]] = by_label.get(DRIVER_LABELS[f], 0.0) + float(c)
+    top = sorted(by_label.items(), key=lambda kv: -abs(kv[1]))[:TOP_DRIVERS]
+    return [Driver(label=label, units=round(units, 2)) for label, units in top]
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "models": {h: m.get("version") for h, m in models.items()}}
+
+
+@app.get("/model", dependencies=[Depends(require_api_key)])
+def model_info() -> dict:
+    """Offline evaluation from training: the chosen model vs both baselines, per horizon."""
+    if not metadata:
+        raise HTTPException(503, "No trained model: run `python -m ml_service.train`")
+    horizons = []
+    for h, m in metadata["horizons"].items():
+        cols = [m["kind"], "ma7", "last_year"]
+        horizons.append({
+            "horizon": int(h),
+            "model": m["kind"],
+            "best_baseline": m["best_baseline"],
+            "trained_through": m["trained_through"],
+            "validation": {c: {"wape": m["val_macro_wape"][c], "mae": m.get("val_mae", {}).get(c)} for c in cols},
+            "test": {c: {"wape": m["test_macro_wape"][c], "mae": m.get("test_mae", {}).get(c)} for c in cols},
+            "test_wape_by_category": m.get("test_wape_by_category", {}),
+            "interval": m.get("interval"),
+        })
+    return {"version": metadata["version"], "horizons": horizons}
 
 
 @app.post("/forecast", dependencies=[Depends(require_api_key)])
@@ -86,11 +148,16 @@ def forecast(req: ForecastRequest) -> ForecastResponse:
     for h in sorted(set(req.horizons)):
         row = build_rows(s, h).iloc[[-1]]  # forecast from the last known day
         artifact = models.get(h)
+        why: list[Driver] = []
         # The model needs ~455 days for its last-year features; otherwise use the baseline.
         if artifact and row[FEATURES].notna().all(axis=None):
             units, method, version = predict_units(artifact["model"], row, h).iloc[0], "model", artifact["version"]
+            why = drivers(artifact, row, h)
         else:
             units, method = s.iloc[-BASELINE_DAYS:].mean() * h, "baseline"
-        out.append(Forecast(horizon=h, units=round(float(units), 2), method=method))
+        # Range = point × validation ratio quantiles (train.interval); the baseline has its own.
+        band = (artifact or {}).get("interval", {}).get(method)
+        low, high = (round(float(units * band[k]), 2) for k in ("low", "high")) if band else (None, None)
+        out.append(Forecast(horizon=h, units=round(float(units), 2), low=low, high=high, method=method, drivers=why))
 
     return ForecastResponse(model_version=version, history_end=s.index[-1].date(), forecasts=out)

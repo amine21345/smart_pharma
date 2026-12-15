@@ -1,11 +1,13 @@
+import json
+
 import joblib
 import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from sklearn.linear_model import Ridge
 
 from ml_service.features import FEATURES, build_rows
+from ml_service.train import make_model, predict_units
 
 KEY = {"X-API-Key": "test-key"}
 
@@ -21,8 +23,15 @@ def client(tmp_path, monkeypatch):
     # A tiny real model for h=7 only, so h=14/30 exercise the baseline fallback.
     s = pd.Series([p["units"] for p in history(900)], index=pd.date_range("2017-01-01", periods=900))
     rows = build_rows(s, 7).dropna()
-    model = Ridge().fit(rows[FEATURES], rows["y"])
-    joblib.dump({"model": model, "features": FEATURES, "horizon": 7, "version": "vtest"}, tmp_path / "model-h7.joblib")
+    model = make_model("ridge", {"alpha": 1}).fit(rows[FEATURES], rows["y"])
+    interval = {"model": {"low": 0.5, "high": 2.0}, "baseline": {"low": 0.8, "high": 1.25}}
+    joblib.dump({"model": model, "features": FEATURES, "horizon": 7, "kind": "ridge", "version": "vtest",
+                 "interval": interval}, tmp_path / "model-h7.joblib")
+    meta = {"version": "vtest", "horizons": {"7": {
+        "kind": "ridge", "trained_through": "2019-10-08", "best_baseline": "ma7",
+        "val_macro_wape": {"ridge": 0.2, "ma7": 0.3, "last_year": 0.4},
+        "test_macro_wape": {"ridge": 0.25, "ma7": 0.3, "last_year": 0.35}}}}
+    (tmp_path / "metadata.json").write_text(json.dumps(meta))
 
     monkeypatch.setenv("ML_ARTIFACTS_DIR", str(tmp_path))
     monkeypatch.setenv("ML_API_KEY", "test-key")
@@ -73,3 +82,46 @@ def test_rejects_bad_input(client):
     neg[0]["units"] = -1
     assert client.post("/forecast", json={"history": neg}, headers=KEY).status_code == 422
     assert client.post("/forecast", json={"history": history(10), "horizons": [5]}, headers=KEY).status_code == 422
+
+
+def test_model_forecast_has_range_and_drivers(client):
+    body = client.post("/forecast", json={"history": history(600)}, headers=KEY).json()
+    by_h = {f["horizon"]: f for f in body["forecasts"]}
+    f7 = by_h[7]
+    assert f7["low"] == pytest.approx(f7["units"] * 0.5, abs=0.01)
+    assert f7["high"] == pytest.approx(f7["units"] * 2.0, abs=0.01)
+    assert 1 <= len(f7["drivers"]) <= 3
+    assert len({d["label"] for d in f7["drivers"]}) == len(f7["drivers"])  # sin+cos merged into one label
+    assert by_h[14]["low"] is None and by_h[14]["drivers"] == []  # no artifact -> no range, no drivers
+
+
+def test_baseline_uses_its_own_range(client):
+    f = client.post("/forecast", json={"history": history(100), "horizons": [7]}, headers=KEY).json()["forecasts"][0]
+    assert f["method"] == "baseline" and f["drivers"] == []
+    assert f["low"] == pytest.approx(f["units"] * 0.8, abs=0.01)
+
+
+def test_drivers_add_up_to_the_forecast(monkeypatch):
+    # All contributions together = forecast minus the forecast for an average training row.
+    import ml_service.main as m
+
+    s = pd.Series([p["units"] for p in history(900)], index=pd.date_range("2017-01-01", periods=900))
+    rows = build_rows(s, 7).dropna()
+    model = make_model("ridge", {"alpha": 1}).fit(rows[FEATURES], rows["y"])
+    row, avg = rows.iloc[[-1]], rows.iloc[[-1]].copy()
+    avg[FEATURES] = model[0].mean_
+    artifact = {"kind": "ridge", "model": model}
+
+    assert len(m.drivers(artifact, row, 7)) == 3
+    monkeypatch.setattr(m, "TOP_DRIVERS", 99)
+    total = sum(d.units for d in m.drivers(artifact, row, 7))
+    expected = (predict_units(model, row, 7) - predict_units(model, avg, 7)).iloc[0]
+    assert total == pytest.approx(expected, abs=0.05)
+
+
+def test_model_info(client):
+    assert client.get("/model").status_code == 401
+    body = client.get("/model", headers=KEY).json()
+    assert body["version"] == "vtest"
+    h7 = body["horizons"][0]
+    assert h7["horizon"] == 7 and h7["test"]["ridge"]["wape"] == 0.25 and h7["test"]["ma7"]["mae"] is None

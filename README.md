@@ -23,11 +23,15 @@ uv run jupyter lab                                       # notebooks for data ex
   "horizons": [7, 14, 30] }
 // response
 { "model_version": "v20261029", "history_end": "2019-06-30",
-  "forecasts": [{ "horizon": 7, "units": 141.57, "method": "model" }, ...] }
+  "forecasts": [{ "horizon": 7, "units": 141.57, "low": 91.03, "high": 203.44, "method": "model",
+                  "drivers": [{ "label": "last 28 days' pace", "units": 20.5 }, ...] }, ...] }
 ```
 
 - `method: "model"` needs about 455 days of history (last year's window + a 91-day level). With less, the answer is `"baseline"` (7-day average × horizon).
+- `low`/`high`: p10–p90 range = point × the 10th/90th percentile of actual ÷ predicted on validation (separate ratios for model and baseline). `null` if no trained artifact for that horizon. Measured 2019 coverage (target 80 %): 7 d 79.5 %, 14 d 75.4 %, 30 d 67.7 %, so the 30-day range is too narrow.
+- `drivers`: top 3 Ridge contributions (coefficient × scaled feature, in units) vs an average training day. Empty for the baseline.
 - Fewer than 7 days, duplicate dates, negative units or an unknown horizon → 422.
+- `GET /model` (key): version, trained-through date, validation/test macro WAPE and MAE per horizon for the model and both baselines, 2019 WAPE per category, interval coverage. 503 if no `metadata.json`.
 - `GET /health` (no key) lists the loaded model version per horizon.
 
 ## Layout
@@ -40,6 +44,7 @@ uv run jupyter lab                                       # notebooks for data ex
 - `src/ml_service/train.py`: `uv run python -m ml_service.train` compares baselines / Ridge / Random Forest on 2019 and saves models + metadata to `artifacts/` (gitignored)
 - `notebooks/02-models.ipynb`: model comparison charts; results summarised in `02-models.md`
 - `notebooks/01-exploration.ipynb`: plots, seasonality and baseline errors; findings summarised in `01-exploration.md`
+- `docs/`: [ML fundamentals](docs/ml-fundamentals.md) and [model types](docs/model-types.md), explained with this project's data for non-ML readers
 - `data/indonesia/`: second dataset, real sales of one Indonesian pharmacy in 2015 (CC BY 4.0, [Mendeley Data](https://data.mendeley.com/datasets/2ym7v78wtd/1)). Download `sales.zip` there and unzip it to get `sales.sql`.
 - `data/`: raw CSVs (gitignored). Download [Pharma Sales Data](https://www.kaggle.com/datasets/milanzdravkovic/pharma-sales-data) into it, or run:
   `uv run --with kagglehub python -c "import kagglehub,shutil,pathlib; [shutil.copy(f,'data') for f in pathlib.Path(kagglehub.dataset_download('milanzdravkovic/pharma-sales-data')).glob('*.csv')]"`

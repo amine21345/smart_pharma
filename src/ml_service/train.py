@@ -27,6 +27,8 @@ ARTIFACTS = DATA_DIR.parent / "artifacts"
 TRAIN_END = pd.Timestamp("2018-06-30")
 VAL_END = pd.Timestamp("2018-12-31")
 BASELINES = ["ma7", "last_year"]
+SERVING_BASELINE = "ma7"  # what main.py falls back to on short histories
+Q_LOW, Q_HIGH = 0.1, 0.9
 GRID = [("ridge", {"alpha": a}) for a in (1, 10, 100, 1000, 10000)] + [
     ("rf", {"min_samples_leaf": n}) for n in (5, 20)
 ]
@@ -60,6 +62,17 @@ def predict_units(model, frame: pd.DataFrame, h: int) -> pd.Series:
 def macro_wape(frame: pd.DataFrame, col: str) -> float:
     """Average of per-category WAPE: every medicine counts the same, whatever its volume."""
     return float(frame.groupby("category").apply(lambda g: wape(g["y_units"], g[col])).mean())
+
+
+def interval(val: pd.DataFrame, test: pd.DataFrame, col: str) -> dict:
+    """p10/p90 of actual ÷ predicted on validation. Forecast range = [point × low, point × high].
+
+    `test_coverage` = share of 2019 actuals inside that range (should be near 0.8 if calibrated).
+    """
+    v = val[val[col] > 0]
+    low, high = (v["y_units"] / v[col]).quantile([Q_LOW, Q_HIGH])
+    inside = test["y_units"].between(test[col] * low, test[col] * high)
+    return {"low": round(float(low), 3), "high": round(float(high), 3), "test_coverage": round(float(inside.mean()), 3)}
 
 
 def score_rows(frame: pd.DataFrame, cols: list[str], h: int, split: str) -> list[dict]:
@@ -102,9 +115,11 @@ def run_horizon(df: pd.DataFrame, h: int, version: str):
     # 3. Chosen ML model = best on validation (never on test). Refit on everything and save.
     chosen = min(best, key=lambda k: val_scores[k])
     best_baseline = min(BASELINES, key=lambda k: val_scores[k])
+    intervals = {"model": interval(val, test, chosen), "baseline": interval(val, test, SERVING_BASELINE)}
     final = make_model(chosen, best[chosen][1]).fit(d[FEATURES], d["y"])
     joblib.dump({"model": final, "features": FEATURES, "horizon": h, "kind": chosen,
-                 "params": best[chosen][1], "version": version}, ARTIFACTS / f"model-h{h}.joblib")
+                 "params": best[chosen][1], "version": version, "interval": intervals},
+                ARTIFACTS / f"model-h{h}.joblib")
 
     meta = {
         "kind": chosen,
@@ -112,6 +127,12 @@ def run_horizon(df: pd.DataFrame, h: int, version: str):
         "trained_through": str(d["target_end"].max().date()),
         "val_macro_wape": val_scores,
         "test_macro_wape": test_scores,
+        "val_mae": {c: mae(val["y_units"], val[c]) for c in cols},
+        "test_mae": {c: mae(test["y_units"], test[c]) for c in cols},
+        "test_wape_by_category": {
+            c: {k: wape(g["y_units"], g[k]) for k in (chosen, best_baseline)} for c, g in test.groupby("category")
+        },
+        "interval": intervals,
         "best_baseline": best_baseline,
         "beats_baseline_val": val_scores[chosen] < val_scores[best_baseline],
         "beats_baseline_test": test_scores[chosen] < test_scores[best_baseline],
@@ -139,6 +160,7 @@ def main() -> None:
         preds.append(pr)
         print(f"\n== {h}-day horizon: macro WAPE (lower is better), chosen = {meta['kind']}")
         print(pd.DataFrame({"validation": meta["val_macro_wape"], "test (2019)": meta["test_macro_wape"]}).round(3))
+        print("p10-p90 range (x point) and 2019 coverage:", meta["interval"])
 
     pd.DataFrame(results).to_csv(ARTIFACTS / "results.csv", index=False)
     pd.concat(preds).to_csv(ARTIFACTS / "test_predictions.csv", index=False)
