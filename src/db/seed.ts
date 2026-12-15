@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { NestFactory } from '@nestjs/core';
 import * as argon2 from 'argon2';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { AppModule } from '../app.module.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
@@ -214,7 +214,8 @@ async function main() {
                 fullName: `Demo ${roles[email as keyof typeof roles]}`,
               })),
             )
-            .onConflictDoNothing();
+            // always reset to SEED_PASSWORD, so a pre-existing account with that email can't keep its own password
+            .onConflictDoUpdate({ target: users.email, set: { passwordHash: sql`excluded.password_hash` } });
           const roleUsers = await tx
             .select()
             .from(users)
@@ -368,7 +369,8 @@ async function main() {
             passwordHash: await argon2.hash(process.env.SEED_PASSWORD),
             fullName: 'Demo org viewer',
           })
-          .onConflictDoNothing();
+          // always reset to SEED_PASSWORD, so a pre-existing account with that email can't keep its own password
+          .onConflictDoUpdate({ target: users.email, set: { passwordHash: sql`excluded.password_hash` } });
         const viewer = await tx.query.users.findFirst({
           where: eq(users.email, 'orgviewer@demo.local'),
         });

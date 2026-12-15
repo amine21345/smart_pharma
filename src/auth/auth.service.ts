@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { Transactions } from '../db/db.module.js';
@@ -22,6 +22,10 @@ export class AuthService {
 
   /** User + their first pharmacy (as owner) in one transaction: never a user without a pharmacy. */
   async register(dto: RegisterDto) {
+    // @demo.local is reserved for seeded demo accounts, which get roles by email; never let anyone pre-claim one
+    if (dto.email.trim().toLowerCase().endsWith('@demo.local')) {
+      throw new BadRequestException('This email domain is reserved for demo accounts');
+    }
     const passwordHash = await argon2.hash(dto.password);
     const { user, pharmacy } = await this.transactions.run(async (tx) => {
       const user = await this.users.create(

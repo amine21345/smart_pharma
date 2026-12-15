@@ -43,6 +43,9 @@ describe('Auth & pharmacy access (e2e)', () => {
   it('rejects invalid register input', () =>
     t.api().post('/auth/register').send({ email: 'nope', password: 'short' }).expect(400));
 
+  it('refuses the reserved @demo.local domain (seeded demo accounts get roles by email)', () =>
+    t.api().post('/auth/register').send({ email: 'Owner@Demo.Local', password: 'correct-horse-battery', fullName: 'x', pharmacyName: 'x' }).expect(400));
+
   it("user A cannot read pharmacy B's data (403)", async () => {
     const a = await t.register('a');
     const b = await t.register('b');
