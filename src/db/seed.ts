@@ -147,6 +147,7 @@ async function main() {
         {
           name: DEMO_NAME,
           address: '1 Example Street (demo data, not a real pharmacy)',
+          timezone: 'Africa/Tunis', // matches the default TND currency; UTC would show times an hour off
         },
         tx,
       );

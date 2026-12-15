@@ -184,7 +184,7 @@ async function main() {
         .get(PharmaciesService)
         .createWithOwner(
           owner.id,
-          { name: DEMO_NAME, address: ADDRESS, currency: 'IDR' },
+          { name: DEMO_NAME, address: ADDRESS, currency: 'IDR' }, // stays UTC: receipt times are stored as local wall time with a Z
           tx,
         );
 
