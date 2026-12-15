@@ -13,6 +13,15 @@ uv run pytest                                            # tests
 uv run jupyter lab                                       # notebooks for data exploration
 ```
 
+## Docker
+
+Normally started by `../backend/docker-compose.yml` (service `ml`), which mounts `artifacts/` read-only at `/app/artifacts` (train first) and publishes port 8000 on 127.0.0.1 only. By hand:
+
+```bash
+docker build -t smartpharma-ml .
+docker run -p 127.0.0.1:8000:8000 -e ML_API_KEY=... -e ML_ARTIFACTS_DIR=/app/artifacts -v "$PWD/artifacts:/app/artifacts:ro" smartpharma-ml
+```
+
 ## API
 
 `POST /forecast` with header `X-API-Key: $ML_API_KEY` (unset key → every forecast is refused with 503):
@@ -34,6 +43,10 @@ uv run jupyter lab                                       # notebooks for data ex
 - `GET /model` (key): version, trained-through date, validation/test macro WAPE and MAE per horizon for the model and both baselines, 2019 WAPE per category, interval coverage. 503 if no `metadata.json`.
 - `GET /health` (no key) lists the loaded model version per horizon.
 
+## Anomaly detection (phase 12)
+
+`uv run python -m ml_service.anomaly` compares the robust z-score rule (day vs the 28 days before it, \|z\| > 4 with the MAD scaled by 1.4826 and floored at 1 unit) against an Isolation Forest per category, fit on data before 2019. It prints precision/recall on **synthetic** anomalies injected into 2019, then the days each method flags on the real data. Results and verdict are in [docs/anomaly-evaluation.md](docs/anomaly-evaluation.md). The forest wins at the same alert volume (F1 0.31 vs 0.24), but both methods miss almost every drop and step change. Not served by the API yet.
+
 ## Layout
 
 - `src/ml_service/main.py`: FastAPI app
@@ -41,6 +54,7 @@ uv run jupyter lab                                       # notebooks for data ex
 - `src/ml_service/metrics.py`: MAE, WAPE
 - `src/ml_service/baseline.py`: moving-average baseline (the benchmark to beat)
 - `src/ml_service/features.py`: forecasting features (only past data, scaled per series) + target for 7/14/30-day horizons
+- `src/ml_service/anomaly.py`: phase 12 anomaly evaluation (rule vs Isolation Forest), see above
 - `src/ml_service/train.py`: `uv run python -m ml_service.train` compares baselines / Ridge / Random Forest on 2019 and saves models + metadata to `artifacts/` (gitignored)
 - `notebooks/02-models.ipynb`: model comparison charts; results summarised in `02-models.md`
 - `notebooks/01-exploration.ipynb`: plots, seasonality and baseline errors; findings summarised in `01-exploration.md`
