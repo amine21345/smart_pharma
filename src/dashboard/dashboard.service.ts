@@ -4,7 +4,7 @@ import { PharmaciesService } from '../pharmacies/pharmacies.service.js';
 import { DashboardRepository } from './dashboard.repository.js';
 
 export type Alert = {
-  type: 'out_of_stock' | 'low_stock' | 'expired' | 'expiring' | 'recalled';
+  type: 'out_of_stock' | 'low_stock' | 'expired' | 'expiring' | 'recalled' | 'late_order';
   severity: 'critical' | 'warning';
   medicineId: string;
   medicineName: string;
@@ -18,6 +18,10 @@ export type Alert = {
   quantity?: number;
   days?: number;
   recallNote?: string | null;
+  // late_order: one per line of a sent order past its expected day (days = days late)
+  orderId?: string;
+  supplierName?: string | null;
+  expectedDate?: string;
 };
 
 /** Critical first, then batch alerts by expiry date, then medicine name. */
@@ -54,10 +58,11 @@ export class DashboardService {
 
   async alerts(pharmacyId: string): Promise<Alert[]> {
     const { expiryWarningDays } = await this.pharmacies.get(pharmacyId);
-    const [stock, batches, recalled] = await Promise.all([
+    const [stock, batches, recalled, late] = await Promise.all([
       this.dashboard.stockAlerts(pharmacyId),
       this.inventory.expiring(pharmacyId, expiryWarningDays), // qty > 0, expired or within the window, not recalled
       this.inventory.recalled(pharmacyId), // qty > 0: until written off or returned
+      this.dashboard.lateOrderLines(pharmacyId),
     ]);
     return sortAlerts([
       ...stock.map(
@@ -92,6 +97,7 @@ export class DashboardService {
           recallNote: b.recallNote,
         }),
       ),
+      ...late.map((l): Alert => ({ type: 'late_order', severity: 'warning', ...l })),
     ]);
   }
 }

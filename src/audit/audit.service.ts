@@ -8,7 +8,7 @@ import { auditLog, pharmacyDayStart, users } from '../db/schema.js';
  * medicine.price, medicine.delete, sale.discount (above the staff limit), sale.void, sale.return,
  * stock.adjust, stock.write_off, stock.write_off_expired, stock.recall, stock.recall_lifted,
  * count.approve, count.cancel, member.add, member.role, member.remove, pharmacy.settings,
- * order.send, order.receive, order.delete.
+ * order.send, order.receive, order.delete, anomaly.resolve.
  */
 export type AuditEntry = {
   pharmacyId: string;

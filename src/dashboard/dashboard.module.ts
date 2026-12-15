@@ -9,5 +9,6 @@ import { DashboardService } from './dashboard.service.js';
   imports: [PharmaciesModule, InventoryModule],
   controllers: [DashboardController],
   providers: [DashboardRepository, DashboardService],
+  exports: [DashboardService], // phase 14: unread alert badge
 })
 export class DashboardModule {}

@@ -139,11 +139,16 @@ export class ForecastingService {
   async model(pharmacyId: string) {
     const [offline, live] = await Promise.all([
       this.ml<Record<string, unknown>>('/model'),
-      this.forecasts.liveAccuracy(pharmacyId, LIVE_ACCURACY_DAYS),
+      this.liveAccuracy(pharmacyId),
     ]);
+    return { offline: typeof offline === 'string' ? null : offline, live };
+  }
+
+  /** WAPE of matured forecasts over the last 90 days; also scored nightly (phase 14). */
+  async liveAccuracy(pharmacyId: string) {
     return {
-      offline: typeof offline === 'string' ? null : offline,
-      live: { days: LIVE_ACCURACY_DAYS, horizons: live },
+      days: LIVE_ACCURACY_DAYS,
+      horizons: await this.forecasts.liveAccuracy(pharmacyId, LIVE_ACCURACY_DAYS),
     };
   }
 

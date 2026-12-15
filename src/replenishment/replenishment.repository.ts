@@ -23,6 +23,7 @@ export class ReplenishmentRepository {
         atcCode: medicines.atcCode,
         leadTimeDays: medicines.leadTimeDays,
         safetyStock: medicines.safetyStock,
+        shelfLifeDays: medicines.shelfLifeDays,
         reorderDismissedAt: medicines.reorderDismissedAt,
       })
       .from(medicines)

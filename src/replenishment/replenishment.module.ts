@@ -11,5 +11,6 @@ import { ReplenishmentService } from './replenishment.service.js';
   imports: [PharmaciesModule, ForecastingModule, PurchaseOrdersModule],
   controllers: [ReplenishmentController],
   providers: [ReplenishmentRepository, ReplenishmentService],
+  exports: [ReplenishmentService], // phase 14: nightly refresh, stockout-within-lead-time badge
 })
 export class ReplenishmentModule {}

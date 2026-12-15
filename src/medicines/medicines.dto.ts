@@ -54,6 +54,12 @@ export class CreateMedicineDto {
   @Max(90)
   leadTimeDays?: number;
 
+  @IsOptional() // typical shelf life of a new delivery; caps replenishment suggestions
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  shelfLifeDays?: number;
+
   @IsOptional() // null clears the override (back to auto)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
@@ -133,6 +139,12 @@ export class UpdateMedicineDto {
   @Min(1)
   @Max(90)
   leadTimeDays?: number;
+
+  @IsOptional() // typical shelf life of a new delivery; caps replenishment suggestions
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  shelfLifeDays?: number;
 
   @IsOptional() // null clears the override (back to auto)
   @IsNumber({ maxDecimalPlaces: 2 })

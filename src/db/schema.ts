@@ -131,6 +131,7 @@ export const medicines = pgTable(
     minStock: integer().notNull().default(0), // low-stock alert threshold
     leadTimeDays: integer().notNull().default(7), // days from ordering to receiving, for replenishment
     safetyStock: quantity(), // null = auto (0.5 × 7-day forecast)
+    shelfLifeDays: integer().notNull().default(730), // typical shelf life of a new delivery (assumption): caps suggestions
     reorderDismissedAt: timestamp({ withTimezone: true }), // suggestion hidden until a newer forecast
     // Stock and sale quantities are always in units; sellingPrice is per pack (unit price = price / packSize).
     sellingPrice: money(), // null = not priced yet: cannot be sold
@@ -155,6 +156,10 @@ export const medicines = pgTable(
       sql`${t.leadTimeDays} between 1 and 90`,
     ),
     check('medicines_safety_stock_non_negative', sql`${t.safetyStock} >= 0`),
+    check(
+      'medicines_shelf_life_days_range',
+      sql`${t.shelfLifeDays} between 1 and 3650`,
+    ),
   ],
 );
 
@@ -411,6 +416,7 @@ export const purchaseOrders = pgTable(
     createdBy: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     sentAt: timestamp({ withTimezone: true }),
+    expectedAt: timestamp({ withTimezone: true }), // set on send: sentAt + the longest promised lead time among its lines
     receivedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index().on(t.pharmacyId, t.createdAt)],
@@ -539,4 +545,113 @@ export const stockCountLines = pgTable(
     index().on(t.batchId),
     check('stock_count_lines_counted_non_negative', sql`${t.counted} >= 0`),
   ],
+);
+
+export const anomalyType = pgEnum('anomaly_type', [
+  'sales_spike',
+  'sales_drop',
+  'outside_forecast',
+  'stock_loss', // large negative adjust/expire for one medicine on one day
+  'frequent_adjustments', // pharmacy-wide: many negative adjustments on one day
+  'stock_mismatch', // batch quantity ≠ sum of its movements (a bug check)
+]);
+export const anomalyStatus = pgEnum('anomaly_status', [
+  'open',
+  'checked',
+  'dismissed',
+]);
+
+// "Worth checking" flags (plans/phase-12-anomaly-detection.md): a prompt to look, never proof of an error.
+// Re-running detection inserts with on conflict do nothing, so a resolved flag never comes back.
+export const anomalies = pgTable(
+  'anomalies',
+  {
+    id: id(),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    medicineId: uuid().references(() => medicines.id, { onDelete: 'cascade' }), // null for pharmacy-wide checks
+    date: date({ mode: 'string' }).notNull(), // pharmacy-local day the flag is about
+    type: anomalyType().notNull(),
+    score: numeric({ precision: 10, scale: 2, mode: 'number' }).notNull(), // how unusual (robust z, or distance outside the band)
+    details: jsonb().$type<{ reason: string } & Record<string, unknown>>().notNull(), // reason = plain words for the UI
+    status: anomalyStatus().notNull().default('open'),
+    note: text(),
+    checkedBy: uuid().references(() => users.id, { onDelete: 'set null' }),
+    checkedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique()
+      .on(t.pharmacyId, t.medicineId, t.date, t.type)
+      .nullsNotDistinct(),
+    index().on(t.medicineId, t.date),
+  ],
+);
+
+// What a supplier sells and on what terms (plans/phase-13-supplier-intelligence.md). Quantities are in units, like stock.
+export const supplierProducts = pgTable(
+  'supplier_products',
+  {
+    id: id(),
+    supplierId: uuid()
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    medicineId: uuid()
+      .notNull()
+      .references(() => medicines.id, { onDelete: 'cascade' }),
+    unitPrice: money().notNull(), // per unit
+    leadTimeDays: integer().notNull(), // promised: days from sending the order to delivery
+    minOrderQuantity: integer().notNull().default(1), // units
+    packSize: integer().notNull().default(1), // units per pack: orders are whole packs
+    active: boolean().notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique().on(t.supplierId, t.medicineId),
+    index().on(t.medicineId),
+    check('supplier_products_unit_price_non_negative', sql`${t.unitPrice} >= 0`),
+    check(
+      'supplier_products_lead_time_days_range',
+      sql`${t.leadTimeDays} between 1 and 90`,
+    ),
+    check('supplier_products_moq_positive', sql`${t.minOrderQuantity} >= 1`),
+    check('supplier_products_pack_size_positive', sql`${t.packSize} >= 1`),
+  ],
+);
+
+// Nightly jobs (plans/phase-14-automation.md): one row per pharmacy per job, written when the job ends.
+export const jobRunStatus = pgEnum('job_run_status', ['ok', 'failed']);
+export const jobRuns = pgTable(
+  'job_runs',
+  {
+    id: id(),
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    job: text().notNull(), // 'refresh_forecasts' | 'detect_anomalies' | 'live_accuracy'
+    startedAt: timestamp({ withTimezone: true }).notNull(),
+    finishedAt: timestamp({ withTimezone: true }).notNull(),
+    status: jobRunStatus().notNull(),
+    counts: jsonb().$type<Record<string, unknown>>(), // what the job returned, e.g. { refreshed, failed }
+    error: text(),
+  },
+  (t) => [index().on(t.pharmacyId, t.startedAt)],
+);
+
+// Unread alert badge: the critical alerts a member saw when they last opened the alerts.
+// Alerts are computed, not stored, so "new" = a current critical alert whose key isn't in seenKeys.
+export const alertReads = pgTable(
+  'alert_reads',
+  {
+    pharmacyId: uuid()
+      .notNull()
+      .references(() => pharmacies.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    seenAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    seenKeys: text().array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pharmacyId, t.userId] })],
 );

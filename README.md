@@ -1,126 +1,73 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# SmartPharma backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+NestJS 12 API (Drizzle ORM, PostgreSQL 17). Serves `/api/*` to the frontend and is the only caller of `../ml-service`.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
-
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+## Install and run
 
 ```bash
-$ pnpm install
+pnpm install
+cp .env.example .env            # set JWT_SECRET (and ML_API_KEY if ml-service runs)
+docker compose up -d db         # Postgres 17 on 127.0.0.1:5433
+pnpm db:migrate                 # apply drizzle/ migrations
+pnpm start:dev                  # http://localhost:3001/api/health
 ```
 
-## Compile and run the project
+## Test
 
 ```bash
-# development
-$ pnpm run start
-
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+pnpm test                       # unit tests (Vitest)
+pnpm test:e2e                   # e2e against the DB in .env (db must be up)
+pnpm exec tsc --noEmit && pnpm lint
 ```
 
-## Run tests
+## Run locally (whole stack)
+
+Order: db → migrate → ml-service → api → frontend. One-time prep: `.env` here (from `.env.example`: `JWT_SECRET`, `ML_API_KEY`, `SEED_OWNER_EMAIL`), `../ml-service/.env` with the same `ML_API_KEY`, the Kaggle CSVs in `../ml-service/data/`, and trained models (`cd ../ml-service && uv sync && uv run python -m ml_service.train`).
+
+**Option A, Docker for db + ml + api:**
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+docker compose up -d --build    # db -> api (runs migrations, then starts) + ml (mounts ../ml-service/artifacts)
+cd ../frontend && pnpm install && pnpm dev      # http://localhost:3000
 ```
 
-## Deployment
+The api image runs `node dist/db/migrate.js && node dist/main.js`, so migrations apply on every start (idempotent, same journal as `pnpm db:migrate`). Stop a local `pnpm start:dev` / `uvicorn` first (ports 3001 / 8000).
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+**Option B, everything from source:**
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+docker compose up -d db                                             # 1. Postgres on 127.0.0.1:5433
+pnpm install && pnpm db:migrate                                     # 2. migrations
+cd ../ml-service && uv run uvicorn ml_service.main:app --port 8000 --env-file .env   # 3. ml (own terminal)
+cd ../backend && pnpm start:dev                                     # 4. api :3001 (own terminal)
+cd ../frontend && pnpm install && pnpm dev                          # 5. frontend :3000
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Checks: `http://localhost:3001/api/health` → `{"status":"ok","db":"up"}`, `http://localhost:8000/health` → loaded model versions. Then seed the demo data below and sign in.
+
+## Demo data
+
+Rebuilds only the pharmacy named "Demo Pharmacy (example data)" (the UI shows an "Example data" badge for it): the 8 Kaggle ATC categories as medicines, the Kaggle daily sales as imported history shifted to end yesterday, and generated batches/expiry dates (one medicine each expired, expiring soon, below minimum, out of stock).
+
+1. Register the owner account in the app (`/register`), e.g. with your own email.
+2. In `.env`: `SEED_OWNER_EMAIL=<that email>`; `../ml-service/data/salesdaily.csv` must exist (see the ml-service README).
+3. Run, with a password for the two extra demo accounts:
+
+```bash
+# bash
+SEED_PASSWORD=demo-pass-2026 pnpm db:seed
+# PowerShell
+$env:SEED_PASSWORD='demo-pass-2026'; pnpm db:seed
+```
+
+| Account | Role | Password |
+|---------|------|----------|
+| `SEED_OWNER_EMAIL` | owner | the one you registered with |
+| `pharmacist@demo.local` | pharmacist | `SEED_PASSWORD` |
+| `staff@demo.local` | staff | `SEED_PASSWORD` |
+
+The seed does not call ml-service; forecasts are made later from each medicine's page (the app keeps working when ml-service is down; the forecast card just reports it). `pnpm db:seed:indonesia` adds a second, larger demo pharmacy (needs `../ml-service/data/indonesia/sales.sql` and a running ml-service, ~2.5 min).
 
 ## Observability
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Traces, errors and logs go to [NestJS Observe](https://observe.nestjs.com) when `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` are set (`npx @nestjs/observe link` writes them to `.env`).

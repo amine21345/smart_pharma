@@ -12,6 +12,7 @@ import {
   type ItemChanges,
   type PurchaseOrderStatus,
   type SupplierChanges,
+  type SupplierProductChanges,
 } from './purchase-orders.repository.js';
 
 export type ReceiveLine = {
@@ -23,6 +24,9 @@ export type ReceiveLine = {
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const DAY = 86_400_000;
+
+export type SupplierStats = { ordersReceived: number; medianLeadDays: number | null; onTimeRate: number | null };
 
 @Injectable()
 export class PurchaseOrdersService {
@@ -37,8 +41,63 @@ export class PurchaseOrdersService {
     return this.audit.record({ pharmacyId, userId, action, entity: 'purchase_order', entityId: id, after }, tx);
   }
 
-  listSuppliers(pharmacyId: string) {
-    return this.orders.listSuppliers(pharmacyId);
+  /** Suppliers with their measured reliability (received orders only). */
+  async listSuppliers(pharmacyId: string) {
+    const [list, stats] = await Promise.all([this.orders.listSuppliers(pharmacyId), this.supplierStats(pharmacyId)]);
+    return list.map((s) => ({ ...s, ...(stats.get(s.id) ?? { ordersReceived: 0, medianLeadDays: null, onTimeRate: null }) }));
+  }
+
+  async supplierStats(pharmacyId: string): Promise<Map<string, SupplierStats>> {
+    const rows = await this.orders.supplierStats(pharmacyId);
+    return new Map(
+      rows.map((r) => [
+        r.supplierId!,
+        {
+          ordersReceived: r.ordersReceived,
+          medianLeadDays: r.medianLeadDays,
+          // orders sent before phase 13 have no expected date: left out of the rate
+          onTimeRate: r.withExpected ? round2(r.onTime / r.withExpected) : null,
+        },
+      ]),
+    );
+  }
+
+  /** Active catalog rows of every supplier, for replenishment. */
+  activeProducts(pharmacyId: string) {
+    return this.orders.activeProducts(pharmacyId);
+  }
+
+  async listProducts(pharmacyId: string, supplierId: string) {
+    await this.ensureSupplier(pharmacyId, supplierId);
+    return this.orders.listProducts(supplierId);
+  }
+
+  async createProduct(
+    pharmacyId: string,
+    supplierId: string,
+    data: Required<Pick<SupplierProductChanges, 'unitPrice' | 'leadTimeDays'>> & SupplierProductChanges & { medicineId: string },
+  ) {
+    await this.ensureSupplier(pharmacyId, supplierId);
+    if (!(await this.orders.countMedicines(pharmacyId, [data.medicineId]))) throw new NotFoundException('Medicine not found');
+    try {
+      return await this.orders.createProduct({ ...data, supplierId });
+    } catch (err) {
+      throw isUniqueViolation(err) ? new ConflictException('This supplier already has this medicine') : err;
+    }
+  }
+
+  async updateProduct(pharmacyId: string, supplierId: string, id: string, data: SupplierProductChanges) {
+    await this.ensureSupplier(pharmacyId, supplierId);
+    const row = Object.keys(data).length
+      ? await this.orders.updateProduct(supplierId, id, data)
+      : (await this.orders.listProducts(supplierId)).find((p) => p.id === id);
+    if (!row) throw new NotFoundException('Product not found');
+    return row;
+  }
+
+  async removeProduct(pharmacyId: string, supplierId: string, id: string) {
+    await this.ensureSupplier(pharmacyId, supplierId);
+    if (!(await this.orders.deleteProduct(supplierId, id))) throw new NotFoundException('Product not found');
   }
 
   async createSupplier(pharmacyId: string, data: Required<Pick<SupplierChanges, 'name'>> & SupplierChanges) {
@@ -101,7 +160,11 @@ export class PurchaseOrdersService {
       const draft =
         (await this.orders.lockNewestDraft(pharmacyId, supplierId ?? null, tx)) ??
         (await this.orders.create({ pharmacyId, supplierId, createdBy: userId }, tx));
-      for (const [medicineId, quantity] of merged) await this.orders.addItem(draft.id, medicineId, quantity, tx);
+      for (const [medicineId, quantity] of merged) {
+        // the supplier's catalog price, unless the line already has a cost
+        const product = supplierId ? await this.orders.findProduct(supplierId, medicineId, tx) : undefined;
+        await this.orders.addItem(draft.id, medicineId, quantity, product?.unitPrice ?? null, tx);
+      }
       return this.get(pharmacyId, draft.id, tx);
     });
   }
@@ -147,7 +210,9 @@ export class PurchaseOrdersService {
       const order = await this.lockWithStatus(pharmacyId, id, 'draft', tx);
       const items = await this.orders.items(id, tx);
       if (!items.length) throw new ConflictException('Add at least one item before sending');
-      await this.orders.update(id, { status: 'sent', sentAt: new Date() }, tx);
+      const sentAt = new Date();
+      const leadDays = await this.orders.promisedLeadDays(id, order.supplierId, tx);
+      await this.orders.update(id, { status: 'sent', sentAt, expectedAt: new Date(sentAt.getTime() + leadDays * DAY) }, tx);
       await this.record(pharmacyId, userId, 'order.send', id, { status: 'sent', supplierId: order.supplierId, items: items.length }, tx);
       return this.get(pharmacyId, id, tx);
     });
@@ -201,7 +266,7 @@ export class PurchaseOrdersService {
     return order;
   }
 
-  private async ensureSupplier(pharmacyId: string, id: string, tx: Tx) {
+  private async ensureSupplier(pharmacyId: string, id: string, tx?: Tx) {
     if (!(await this.orders.findSupplier(pharmacyId, id, tx))) throw new NotFoundException('Supplier not found');
   }
 

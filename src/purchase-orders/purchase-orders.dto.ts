@@ -2,8 +2,10 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
+  IsInt,
   IsISO8601,
   IsNotEmpty,
   IsNumber,
@@ -118,4 +120,52 @@ export class ReceiveOrderDto {
   @ValidateNested({ each: true })
   @Type(() => ReceiveLineDto)
   items: ReceiveLineDto[];
+}
+
+// Supplier catalog (plans/phase-13). Quantities are units; price is per unit.
+class SupplierProductTerms {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  minOrderQuantity?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  packSize?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+export class CreateSupplierProductDto extends SupplierProductTerms {
+  @IsUUID()
+  medicineId: string;
+
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(999_999_999)
+  unitPrice: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  leadTimeDays: number;
+}
+
+export class UpdateSupplierProductDto extends SupplierProductTerms {
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(999_999_999)
+  unitPrice?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  leadTimeDays?: number;
 }

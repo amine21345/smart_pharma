@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AnomaliesModule } from './anomalies/anomalies.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { AutomationModule } from './automation/automation.module.js';
 import { CashSessionsModule } from './cash-sessions/cash-sessions.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { DbModule } from './db/db.module.js';
@@ -43,6 +46,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ReplenishmentModule,
     StockCountsModule,
     ReportsModule,
+    AnomaliesModule,
+    ScheduleModule.forRoot(),
+    AutomationModule,
   ],
 })
 export class AppModule {}

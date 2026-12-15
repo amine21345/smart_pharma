@@ -15,11 +15,13 @@ import { type AuthUser, CurrentUser } from '../auth/auth.guard.js';
 import { PharmacyAccessGuard, Roles } from '../pharmacies/pharmacy-access.guard.js';
 import {
   CreateSupplierDto,
+  CreateSupplierProductDto,
   ListOrdersQuery,
   ReceiveOrderDto,
   UpdateItemDto,
   UpdateOrderDto,
   UpdateSupplierDto,
+  UpdateSupplierProductDto,
 } from './purchase-orders.dto.js';
 import { PurchaseOrdersService } from './purchase-orders.service.js';
 
@@ -55,6 +57,43 @@ export class PurchaseOrdersController {
   @HttpCode(204)
   removeSupplier(@Param('pharmacyId') pharmacyId: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.orders.removeSupplier(pharmacyId, id);
+  }
+
+  @Get('suppliers/:id/products')
+  products(@Param('pharmacyId') pharmacyId: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.orders.listProducts(pharmacyId, id);
+  }
+
+  @Post('suppliers/:id/products')
+  @Roles('owner', 'pharmacist')
+  createProduct(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateSupplierProductDto,
+  ) {
+    return this.orders.createProduct(pharmacyId, id, dto);
+  }
+
+  @Patch('suppliers/:id/products/:productId')
+  @Roles('owner', 'pharmacist')
+  updateProduct(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Body() dto: UpdateSupplierProductDto,
+  ) {
+    return this.orders.updateProduct(pharmacyId, id, productId, dto);
+  }
+
+  @Delete('suppliers/:id/products/:productId')
+  @Roles('owner', 'pharmacist')
+  @HttpCode(204)
+  removeProduct(
+    @Param('pharmacyId') pharmacyId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('productId', ParseUUIDPipe) productId: string,
+  ) {
+    return this.orders.removeProduct(pharmacyId, id, productId);
   }
 
   @Get('purchase-orders')

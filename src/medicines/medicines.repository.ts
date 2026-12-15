@@ -31,6 +31,7 @@ export type MedicineChanges = Partial<
     | 'strength'
     | 'minStock'
     | 'leadTimeDays'
+    | 'shelfLifeDays'
     | 'safetyStock'
     | 'sellingPrice'
     | 'taxRate'

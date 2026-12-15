@@ -91,6 +91,30 @@ export class DashboardRepository {
     }));
   }
 
+  /** Lines of sent orders whose expected day (pharmacy-local) is over: one row per order line. */
+  async lateOrderLines(pharmacyId: string, tx: Executor = this.db) {
+    const { rows } = await tx.execute(sql`
+      select po.id as order_id, s.name as supplier_name, m.id as medicine_id, m.name as medicine_name, i.quantity,
+             to_char(po.expected_at at time zone p.timezone, 'YYYY-MM-DD') as expected_date,
+             ${today(pharmacyId)} - (po.expected_at at time zone p.timezone)::date as days_late
+      from purchase_orders po
+      join pharmacies p on p.id = po.pharmacy_id
+      join purchase_order_items i on i.purchase_order_id = po.id
+      join medicines m on m.id = i.medicine_id
+      left join suppliers s on s.id = po.supplier_id
+      where po.pharmacy_id = ${pharmacyId} and po.status = 'sent' and m.deleted_at is null
+        and po.expected_at < ${dayStart(pharmacyId)}`);
+    return rows.map((r) => ({
+      orderId: r.order_id as string,
+      supplierName: (r.supplier_name as string | null) ?? null,
+      medicineId: r.medicine_id as string,
+      medicineName: r.medicine_name as string,
+      quantity: n(r.quantity),
+      expectedDate: r.expected_date as string,
+      days: n(r.days_late),
+    }));
+  }
+
   /** Window = today + the (days - 1) previous days. Deleted medicines left out. */
   async topSellers(
     pharmacyId: string,

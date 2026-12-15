@@ -3,8 +3,11 @@ import type { ForecastingService } from '../forecasting/forecasting.service.js';
 import type { PurchaseOrdersService } from '../purchase-orders/purchase-orders.service.js';
 import type { ReplenishmentRepository } from './replenishment.repository.js';
 import {
+  chooseLeadTime,
   cumulativeDemand,
+  pickSupplier,
   ReplenishmentService,
+  roundToPack,
   simulate,
   suggest,
 } from './replenishment.service.js';
@@ -47,6 +50,10 @@ describe('suggest', () => {
       safetyStock: 3.5,
       safetyStockSource: 'auto',
       targetStock: 10.5,
+      neededQuantity: 11,
+      shelfLifeCap: null,
+      packSize: 1,
+      minOrderQuantity: 1,
       suggestedQuantity: 11,
     });
   });
@@ -149,6 +156,7 @@ describe('ReplenishmentService.list', () => {
           atcCode: 'N02BE',
           leadTimeDays: 7,
           safetyStock: null,
+          shelfLifeDays: 730,
           reorderDismissedAt: null,
         },
         {
@@ -157,6 +165,7 @@ describe('ReplenishmentService.list', () => {
           atcCode: null,
           leadTimeDays: 7,
           safetyStock: null,
+          shelfLifeDays: 730,
           reorderDismissedAt: new Date(),
         },
       ],
@@ -178,7 +187,8 @@ describe('ReplenishmentService.list', () => {
     const service = new ReplenishmentService(
       repo as unknown as ReplenishmentRepository,
       {} as ForecastingService,
-      {} as PurchaseOrdersService,
+      // no supplier catalog: phase 9 behaviour
+      { activeProducts: async () => [], supplierStats: async () => new Map() } as unknown as PurchaseOrdersService,
       {
         today: async () => inDays(0),
         get: async () => ({ safetyStockFromRange: false }),
@@ -209,5 +219,117 @@ describe('ReplenishmentService.list', () => {
       expiryRisk: [],
       dismissed: true,
     });
+  });
+});
+
+describe('roundToPack', () => {
+  it('rounds up to whole packs, then up to the minimum order, and keeps 0 at 0', () => {
+    expect(roundToPack(11, 10, 1)).toBe(20);
+    expect(roundToPack(20, 10, 1)).toBe(20);
+    expect(roundToPack(3, 1, 25)).toBe(25);
+    expect(roundToPack(3, 10, 25)).toBe(30); // MOQ itself rounded up to whole packs
+    expect(roundToPack(0, 10, 25)).toBe(0);
+    expect(roundToPack(7)).toBe(7);
+  });
+});
+
+describe('chooseLeadTime', () => {
+  it('uses the measured median from 3 received orders, else the promise, else the medicine', () => {
+    expect(chooseLeadTime({ ordersReceived: 3, medianLeadDays: 4.5 }, 2, 7)).toEqual({ days: 5, source: 'measured' });
+    expect(chooseLeadTime({ ordersReceived: 3, medianLeadDays: 0 }, 2, 7)).toEqual({ days: 1, source: 'measured' }); // same-day delivery
+    expect(chooseLeadTime({ ordersReceived: 2, medianLeadDays: 9 }, 2, 7)).toEqual({ days: 2, source: 'promised' });
+    expect(chooseLeadTime(undefined, 2, 7)).toEqual({ days: 2, source: 'promised' });
+    expect(chooseLeadTime(undefined, undefined, 7)).toEqual({ days: 7, source: 'medicine' });
+  });
+});
+
+describe('suggest: shelf-life cap and rounding', () => {
+  const base = { forecast: perDay, leadTimeDays: 7, safetyOverride: null, usableStock: 0, onOrder: 0 };
+
+  it('never suggests more than the forecast sells within the shelf life', () => {
+    // need 11 (lead demand 7 + safety 3.5), but only 5 sell in a 5-day shelf life
+    expect(suggest({ ...base, shelfLifeDays: 5 })).toMatchObject({ neededQuantity: 11, shelfLifeCap: 5, suggestedQuantity: 5 });
+    expect(suggest({ ...base, shelfLifeDays: 730 })).toMatchObject({ shelfLifeCap: 730, suggestedQuantity: 11 });
+    expect(suggest({ ...base, forecast: null, safetyOverride: 5, shelfLifeDays: 5 })).toMatchObject({ shelfLifeCap: null, suggestedQuantity: 5 });
+  });
+
+  it('rounds the capped quantity up to packs and MOQ (rounding wins over the cap)', () => {
+    expect(suggest({ ...base, packSize: 10 }).suggestedQuantity).toBe(20);
+    expect(suggest({ ...base, shelfLifeDays: 5, packSize: 10 }).suggestedQuantity).toBe(10);
+    expect(suggest({ ...base, minOrderQuantity: 50 }).suggestedQuantity).toBe(50);
+    expect(suggest({ ...base, usableStock: 50, packSize: 10, minOrderQuantity: 50 }).suggestedQuantity).toBe(0);
+  });
+});
+
+describe('pickSupplier', () => {
+  const o = (supplierName: string, unitPrice: number, leadTimeDays: number) => ({ supplierName, unitPrice, leadTimeDays });
+
+  it('takes the cheapest that arrives by the stockout, else the fastest', () => {
+    const options = [o('Fast', 3, 2), o('Cheap', 1, 10), o('Mid', 2, 4)];
+    expect(pickSupplier(options, null)?.supplierName).toBe('Cheap'); // no stockout: cheapest
+    expect(pickSupplier(options, 5)?.supplierName).toBe('Mid'); // Cheap would arrive after day 5
+    expect(pickSupplier(options, 4)?.supplierName).toBe('Mid'); // arriving on the stockout day counts
+    expect(pickSupplier(options, 1)?.supplierName).toBe('Fast'); // nobody in time: the fastest
+    expect(pickSupplier([o('B', 1, 3), o('A', 1, 3)], null)?.supplierName).toBe('A');
+    expect(pickSupplier([], 3)).toBeNull();
+  });
+});
+
+describe('ReplenishmentService.list with suppliers', () => {
+  it('pre-selects a supplier and uses its lead time, pack size and MOQ', async () => {
+    const repo = {
+      medicines: async () => [
+        { id: 'm1', name: 'Para', atcCode: null, leadTimeDays: 7, safetyStock: null, shelfLifeDays: 730, reorderDismissedAt: null },
+      ],
+      batches: async () => [{ medicineId: 'm1', ...batch('A', 100, 4) }], // runs out during day 3
+      latestForecasts: async () =>
+        [7, 14, 30].map((h) => ({
+          medicineId: 'm1',
+          horizonDays: h,
+          predictedUnits: h,
+          method: 'model' as const,
+          historyEndDate: inDays(-1),
+          generatedAt: new Date(),
+        })),
+      onOrder: async () => [],
+    };
+    const product = (supplierId: string, unitPrice: number, leadTimeDays: number, packSize: number) => ({
+      id: `p-${supplierId}`,
+      supplierId,
+      supplierName: supplierId,
+      medicineId: 'm1',
+      unitPrice,
+      leadTimeDays,
+      minOrderQuantity: 1,
+      packSize,
+      active: true,
+    });
+    const service = new ReplenishmentService(
+      repo as unknown as ReplenishmentRepository,
+      {} as ForecastingService,
+      {
+        activeProducts: async () => [product('Cheap', 1, 14, 1), product('Quick', 2, 10, 12)],
+        // Quick promises 10 days but really delivers in 3
+        supplierStats: async () => new Map([['Quick', { ordersReceived: 3, medianLeadDays: 3, onTimeRate: 1 }]]),
+      } as unknown as PurchaseOrdersService,
+      {
+        today: async () => inDays(0),
+        get: async () => ({ safetyStockFromRange: false }),
+      } as unknown as PharmaciesService,
+    );
+    const [para] = await service.list('p1');
+    expect(para).toMatchObject({
+      supplierId: 'Quick',
+      leadTimeDays: 3,
+      leadTimeSource: 'measured',
+      neededQuantity: 3, // 3 + 3.5 − 4 = 2.5 -> 3
+      packSize: 12,
+      suggestedQuantity: 12,
+      stockout: { days: 3 },
+    });
+    expect(para.suppliers.map((s) => [s.supplierId, s.arrivesBeforeStockout, s.suggestedQuantity])).toEqual([
+      ['Cheap', false, 14], // cheapest, but 14 days is too late: 14 + 3.5 − 4 -> 14
+      ['Quick', true, 12],
+    ]);
   });
 });

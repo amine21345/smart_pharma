@@ -33,10 +33,53 @@ export function cumulativeDemand(f: Demand, days: number): number {
   return (f.units30 * days) / 30;
 }
 
+/** Whole packs, and at least the minimum order (itself rounded up to whole packs). Nothing needed stays 0. */
+export function roundToPack(quantity: number, packSize = 1, minOrderQuantity = 1) {
+  if (quantity <= 0) return 0;
+  return Math.ceil(Math.max(quantity, minOrderQuantity) / packSize) * packSize;
+}
+
+/** Received orders a supplier needs before its measured median replaces the promised lead time. */
+export const MIN_MEASURED_ORDERS = 3;
+
+/** The supplier's measured median (≥ 3 received orders), else its promise, else the medicine's own lead time. */
+export function chooseLeadTime(
+  stats: { ordersReceived: number; medianLeadDays: number | null } | undefined,
+  promisedDays: number | undefined,
+  medicineDays: number,
+) {
+  if (stats && stats.ordersReceived >= MIN_MEASURED_ORDERS && stats.medianLeadDays !== null) {
+    return { days: Math.max(1, Math.ceil(stats.medianLeadDays)), source: 'measured' as const };
+  }
+  if (promisedDays !== undefined) return { days: promisedDays, source: 'promised' as const };
+  return { days: medicineDays, source: 'medicine' as const };
+}
+
+/**
+ * Cheapest supplier whose delivery (today + lead time) lands by the predicted stockout day; any of them when
+ * there's no stockout. None in time -> the fastest. Ties: faster, then by name.
+ */
+export function pickSupplier<T extends { supplierName: string; unitPrice: number; leadTimeDays: number }>(
+  options: T[],
+  stockoutDays: number | null,
+): T | null {
+  const inTime = options.filter((o) => stockoutDays === null || o.leadTimeDays <= stockoutDays);
+  const [best] = inTime.length
+    ? [...inTime].sort(
+        (a, b) => a.unitPrice - b.unitPrice || a.leadTimeDays - b.leadTimeDays || a.supplierName.localeCompare(b.supplierName),
+      )
+    : [...options].sort(
+        (a, b) => a.leadTimeDays - b.leadTimeDays || a.unitPrice - b.unitPrice || a.supplierName.localeCompare(b.supplierName),
+      );
+  return best ?? null;
+}
+
 /**
  * The plan's formula, minus what is already on order. No forecast -> lead demand and auto safety stock are 0.
  * Auto safety stock = 0.5 × 7-day forecast, or with `high` (the forecasts' p90, when the pharmacy opted in)
  * high − point over the lead time.
+ * Then (phase 13): capped at what the forecast sells within `shelfLifeDays`, and rounded up to the supplier's
+ * pack size and minimum order. Rounding wins over the cap: an order can't be smaller than one pack or the MOQ.
  */
 export function suggest(i: {
   forecast: Demand | null;
@@ -45,6 +88,9 @@ export function suggest(i: {
   safetyOverride: number | null;
   usableStock: number;
   onOrder: number;
+  shelfLifeDays?: number | null;
+  packSize?: number;
+  minOrderQuantity?: number;
 }) {
   const leadDemand = i.forecast
     ? cumulativeDemand(i.forecast, i.leadTimeDays)
@@ -57,6 +103,12 @@ export function suggest(i: {
       : 0.5 * i.forecast.units7;
   const safetyStock = i.safetyOverride ?? autoSafety;
   const targetStock = leadDemand + safetyStock;
+  // round2 first so float noise (10.000000001) doesn't order an extra unit
+  const neededQuantity = Math.max(0, Math.ceil(round2(targetStock - i.usableStock - i.onOrder)));
+  const shelfLifeCap =
+    i.forecast && i.shelfLifeDays ? Math.floor(round2(cumulativeDemand(i.forecast, i.shelfLifeDays))) : null;
+  const packSize = i.packSize ?? 1;
+  const minOrderQuantity = i.minOrderQuantity ?? 1;
   return {
     leadDemand: round2(leadDemand),
     safetyStock: round2(safetyStock),
@@ -67,10 +119,14 @@ export function suggest(i: {
           ? ('range' as const)
           : ('auto' as const),
     targetStock: round2(targetStock),
-    // round2 first so float noise (10.000000001) doesn't order an extra unit
-    suggestedQuantity: Math.max(
-      0,
-      Math.ceil(round2(targetStock - i.usableStock - i.onOrder)),
+    neededQuantity, // the formula before cap and rounding
+    shelfLifeCap, // null = no forecast, so no cap
+    packSize,
+    minOrderQuantity,
+    suggestedQuantity: roundToPack(
+      shelfLifeCap === null ? neededQuantity : Math.min(neededQuantity, shelfLifeCap),
+      packSize,
+      minOrderQuantity,
     ),
   };
 }
@@ -148,7 +204,7 @@ export class ReplenishmentService {
 
   /** Every live medicine with all the inputs behind its suggestion. Reads saved forecasts only. */
   async list(pharmacyId: string) {
-    const [meds, batchRows, forecastRows, orders, today, pharmacy] =
+    const [meds, batchRows, forecastRows, orders, today, pharmacy, products, stats] =
       await Promise.all([
         this.replenishment.medicines(pharmacyId),
         this.replenishment.batches(pharmacyId),
@@ -156,6 +212,8 @@ export class ReplenishmentService {
         this.replenishment.onOrder(pharmacyId),
         this.pharmacies.today(pharmacyId),
         this.pharmacies.get(pharmacyId),
+        this.purchaseOrders.activeProducts(pharmacyId),
+        this.purchaseOrders.supplierStats(pharmacyId),
       ]);
     const onOrder = new Map(orders.map((o) => [o.medicineId, o.units]));
 
@@ -190,31 +248,68 @@ export class ReplenishmentService {
       const stock = batchRows.filter((b) => b.medicineId === m.id);
       const sum = (bs: typeof stock) =>
         round2(bs.reduce((s, b) => s + b.quantity, 0));
-      const usableStock = sum(
-        stock.filter((b) => daysBetween(today, b.expiryDate) > m.leadTimeDays),
-      );
       const ordered = round2(onOrder.get(m.id) ?? 0);
       const flags = demand
         ? simulate(stock, demand, today)
         : { stockout: null, expiryRisk: [] };
+      // The whole calculation for one lead time and one supplier's pack size / MOQ.
+      const calc = (leadTimeDays: number, packSize?: number, minOrderQuantity?: number) => {
+        const usableStock = sum(stock.filter((b) => daysBetween(today, b.expiryDate) > leadTimeDays));
+        return {
+          usableStock,
+          ...suggest({
+            forecast: demand,
+            high: highDemand,
+            leadTimeDays,
+            safetyOverride: m.safetyStock,
+            usableStock,
+            onOrder: ordered,
+            shelfLifeDays: m.shelfLifeDays,
+            packSize,
+            minOrderQuantity,
+          }),
+        };
+      };
+
+      const options = products
+        .filter((p) => p.medicineId === m.id)
+        .map((p) => {
+          const s = stats.get(p.supplierId);
+          const lead = chooseLeadTime(s, p.leadTimeDays, m.leadTimeDays);
+          return {
+            supplierId: p.supplierId,
+            supplierName: p.supplierName,
+            unitPrice: p.unitPrice,
+            leadTimeDays: lead.days,
+            leadTimeSource: lead.source,
+            promisedLeadTimeDays: p.leadTimeDays,
+            ordersReceived: s?.ordersReceived ?? 0,
+            medianLeadDays: s?.medianLeadDays ?? null,
+            onTimeRate: s?.onTimeRate ?? null,
+            packSize: p.packSize,
+            minOrderQuantity: p.minOrderQuantity,
+            arrivesBeforeStockout: !flags.stockout || lead.days <= flags.stockout.days,
+            suggestedQuantity: calc(lead.days, p.packSize, p.minOrderQuantity).suggestedQuantity,
+          };
+        })
+        .sort((a, b) => a.unitPrice - b.unitPrice || a.supplierName.localeCompare(b.supplierName));
+      // No catalog entry -> phase 9 behaviour: the medicine's lead time, no pack/MOQ rounding.
+      const chosen = pickSupplier(options, flags.stockout?.days ?? null);
+      const leadTimeDays = chosen?.leadTimeDays ?? m.leadTimeDays;
 
       return {
         medicineId: m.id,
         medicineName: m.name,
         atcCode: m.atcCode,
         stockNow: sum(stock),
-        usableStock,
         onOrder: ordered,
-        leadTimeDays: m.leadTimeDays,
+        leadTimeDays,
+        leadTimeSource: chosen?.leadTimeSource ?? ('medicine' as const),
+        supplierId: chosen?.supplierId ?? null,
+        suppliers: options,
+        shelfLifeDays: m.shelfLifeDays,
         forecast,
-        ...suggest({
-          forecast: demand,
-          high: highDemand,
-          leadTimeDays: m.leadTimeDays,
-          safetyOverride: m.safetyStock,
-          usableStock,
-          onOrder: ordered,
-        }),
+        ...calc(leadTimeDays, chosen?.packSize, chosen?.minOrderQuantity),
         ...flags,
         dismissed:
           !!m.reorderDismissedAt &&

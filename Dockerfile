@@ -12,6 +12,8 @@ ENV NODE_ENV=production
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/drizzle ./drizzle
 USER node
 EXPOSE 3001
-CMD ["node", "dist/main.js"]
+# Migrations first (idempotent, same journal as `pnpm db:migrate`), then the API.
+CMD ["sh", "-c", "node dist/db/migrate.js && exec node dist/main.js"]
