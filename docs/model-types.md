@@ -9,7 +9,7 @@ Read [ml-fundamentals.md](ml-fundamentals.md) first. This covers every model thi
 | 2 | **Ridge regression** | **Used: the production model** |
 | 3 | Decision tree | The building block of 4 and 5 |
 | 4 | Random forest | Tried in phase 7: about as good as Ridge, not better on validation |
-| 5 | Gradient boosting (`HistGradientBoostingRegressor`) | Optional in phase 7, planned in phase 11 |
+| 5 | Gradient boosting (`HistGradientBoostingRegressor`) | Compared, not adopted: point and quantile versions ([hgb-comparison.md](hgb-comparison.md)) |
 | 6 | Quantile models | Planned in phase 11 (forecast ranges) |
 | 7 | Isolation forest | Planned in phase 12 (anomaly detection) |
 

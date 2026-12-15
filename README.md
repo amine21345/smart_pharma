@@ -43,6 +43,8 @@ docker run -p 127.0.0.1:8000:8000 -e ML_API_KEY=... -e ML_ARTIFACTS_DIR=/app/art
 - `GET /model` (key): version, trained-through date, validation/test macro WAPE and MAE per horizon for the model and both baselines, 2019 WAPE per category, interval coverage. 503 if no `metadata.json`.
 - `GET /health` (no key) lists the loaded model version per horizon.
 
+`POST /invoice/extract` (key; phase 14): the body **is** the file (PDF, JPEG or PNG, not multipart, max 10 MB), kept in memory. Text-layer PDFs are read with pypdf; photos and scanned pages with RapidOCR (pretrained PP-OCR ONNX models bundled in the wheel, CPU, ~3 s per image). Answer: `{ "lines": [{ "name", "gtin"?, "batch"?, "expiry"? (YYYY-MM-DD), "quantity"?, "unitCost"?, "confidence": { field: 0–1 }, "raw" }], "warnings": [] }`, candidates for a person to check, never booked as is. 413 over 10 MB, 422 empty or unreadable. Rules and measured accuracy: `ocr.parse_row` and `../plans/phase-14-automation.md`.
+
 ## Anomaly detection (phase 12)
 
 `uv run python -m ml_service.anomaly` compares the robust z-score rule (day vs the 28 days before it, \|z\| > 4 with the MAD scaled by 1.4826 and floored at 1 unit) against an Isolation Forest per category, fit on data before 2019. It prints precision/recall on **synthetic** anomalies injected into 2019, then the days each method flags on the real data. Results and verdict are in [docs/anomaly-evaluation.md](docs/anomaly-evaluation.md). The forest wins at the same alert volume (F1 0.31 vs 0.24), but both methods miss almost every drop and step change. Not served by the API yet.
@@ -55,7 +57,9 @@ docker run -p 127.0.0.1:8000:8000 -e ML_API_KEY=... -e ML_ARTIFACTS_DIR=/app/art
 - `src/ml_service/baseline.py`: moving-average baseline (the benchmark to beat)
 - `src/ml_service/features.py`: forecasting features (only past data, scaled per series) + target for 7/14/30-day horizons
 - `src/ml_service/anomaly.py`: phase 12 anomaly evaluation (rule vs Isolation Forest), see above
+- `src/ml_service/ocr.py`: invoice OCR for `POST /invoice/extract` (pypdf / RapidOCR + line rules), see above
 - `src/ml_service/train.py`: `uv run python -m ml_service.train` compares baselines / Ridge / Random Forest on 2019 and saves models + metadata to `artifacts/` (gitignored)
+- `src/ml_service/compare_hgb.py`: `uv run python -m ml_service.compare_hgb` (offline, writes nothing) compares HistGradientBoosting as a point model and as quantile p10–p90 ranges with the served Ridge, on train.py's split. Not adopted; results in [docs/hgb-comparison.md](docs/hgb-comparison.md)
 - `notebooks/02-models.ipynb`: model comparison charts; results summarised in `02-models.md`
 - `notebooks/01-exploration.ipynb`: plots, seasonality and baseline errors; findings summarised in `01-exploration.md`
 - `docs/`: [ML fundamentals](docs/ml-fundamentals.md) and [model types](docs/model-types.md), explained with this project's data for non-ML readers

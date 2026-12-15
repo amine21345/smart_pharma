@@ -10,9 +10,11 @@ from typing import Literal
 
 import joblib
 import pandas as pd
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
+from ml_service import ocr
 from ml_service.features import FEATURES, HORIZONS, build_rows
 from ml_service.train import ARTIFACTS, predict_units
 
@@ -161,3 +163,23 @@ def forecast(req: ForecastRequest) -> ForecastResponse:
         out.append(Forecast(horizon=h, units=round(float(units), 2), low=low, high=high, method=method, drivers=why))
 
     return ForecastResponse(model_version=version, history_end=s.index[-1].date(), forecasts=out)
+
+
+@app.post("/invoice/extract", dependencies=[Depends(require_api_key)])
+async def invoice_extract(request: Request) -> dict:
+    """Body = the file itself (PDF, JPEG or PNG, not multipart), kept in memory and never written to disk.
+
+    Returns candidate lines {name, gtin?, batch?, expiry?, quantity?, unitCost?, confidence, raw} for a
+    person to check; see ocr.py. 413 over 10 MB, 422 for an empty or unreadable file.
+    """
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > ocr.MAX_BYTES:
+            raise HTTPException(413, "The file is over 10 MB")
+    if not data:
+        raise HTTPException(422, "Empty file")
+    try:
+        return await run_in_threadpool(ocr.extract, bytes(data))  # OCR takes seconds: off the event loop
+    except ocr.UnreadableFile as e:
+        raise HTTPException(422, str(e)) from e
