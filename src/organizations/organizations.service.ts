@@ -75,8 +75,12 @@ export class OrganizationsService {
       throw new ConflictException('Receive or cancel its open transfers first');
     }
     return this.transactions.run(async (tx) => {
+      // detach's UPDATE locks the pharmacy row first, so a group-order receive (FOR SHARE) can't slip in between
       const row = await this.orgs.detach(pharmacyId, organizationId, tx);
       if (!row) throw new NotFoundException('Pharmacy not in this organization');
+      if (await this.orgs.countOpenGroupLines(organizationId, pharmacyId, tx)) {
+        throw new ConflictException('Receive or delete the group orders that deliver to it first');
+      }
       await this.audit.record({ pharmacyId, userId, action: 'org.detach', entity: 'pharmacy', entityId: pharmacyId, before: { organizationId } }, tx);
       return { removed: pharmacyId };
     });

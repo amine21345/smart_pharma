@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
-import { forecasts, medicines, organizationMembers, organizations, pharmacies, users } from '../db/schema.js';
+import { forecasts, medicines, organizationMembers, organizations, pharmacies, purchaseOrderItems, purchaseOrders, users } from '../db/schema.js';
 
 export type Organization = typeof organizations.$inferSelect;
 export type OrgRole = (typeof organizationMembers.$inferInsert)['role'];
@@ -82,6 +82,23 @@ export class OrganizationsRepository {
       .where(and(eq(pharmacies.id, pharmacyId), isNull(pharmacies.organizationId)))
       .returning({ id: pharmacies.id, name: pharmacies.name });
     return row;
+  }
+
+  /** Lines of the org's draft/sent group orders that deliver to this pharmacy. */
+  async countOpenGroupLines(organizationId: string, pharmacyId: string, tx: Executor = this.db) {
+    const [row] = await tx
+      .select({ n: sql<number>`count(*)`.mapWith(Number) })
+      .from(purchaseOrderItems)
+      .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderItems.purchaseOrderId))
+      .innerJoin(medicines, eq(medicines.id, purchaseOrderItems.medicineId))
+      .where(
+        and(
+          eq(purchaseOrders.organizationId, organizationId),
+          inArray(purchaseOrders.status, ['draft', 'sent']),
+          eq(medicines.pharmacyId, pharmacyId),
+        ),
+      );
+    return row.n;
   }
 
   async detach(pharmacyId: string, organizationId: string, tx: Executor = this.db) {

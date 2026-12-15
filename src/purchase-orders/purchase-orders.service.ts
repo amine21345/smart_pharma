@@ -221,11 +221,16 @@ export class PurchaseOrdersService {
   /** Every line exactly once; each becomes stock through InventoryService.receive, all in one transaction. */
   receive(pharmacyId: string, id: string, lines: ReceiveLine[], userId: string) {
     return this.transactions.run(async (tx) => {
-      await this.lockWithStatus(pharmacyId, id, 'sent', tx);
+      const order = await this.lockWithStatus(pharmacyId, id, 'sent', tx);
       const items = await this.orders.items(id, tx);
       const byId = new Map(lines.map((l) => [l.itemId, l]));
       if (byId.size !== lines.length || byId.size !== items.length || items.some((i) => !byId.has(i.id))) {
         throw new BadRequestException('Give every item of the order exactly once');
+      }
+      // Stock may only land in another pharmacy through a group order of an org it still belongs to.
+      const others = [...new Set(items.map((i) => i.pharmacyId))].filter((p) => p !== pharmacyId);
+      if (others.length && (!order.organizationId || (await this.orders.countInOrg(order.organizationId, others, tx)) !== others.length)) {
+        throw new ConflictException('A delivery pharmacy of this order is no longer in the organization');
       }
       for (const item of items) {
         const line = byId.get(item.id)!;

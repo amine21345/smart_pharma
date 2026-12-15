@@ -28,10 +28,11 @@ describe('Replenishment & purchase orders (e2e)', () => {
     await api.patch(`${base}/medicines/${med.id}`).send({ safetyStock: null }).expect(200);
 
     // Forecast of 1 unit a day (written directly: ml-service is covered by forecasting.e2e-spec)
+    const generatedAt = new Date(); // one run = one timestamp, as the real refresh writes them
     await t.app.get<Db>(DB).insert(forecasts).values(
       [7, 14, 30].map((h) => ({
         medicineId: med.id, horizonDays: h, predictedUnits: h, method: 'model' as const, modelVersion: 'v1',
-        historyEndDate: inDays(-1), generatedAt: new Date(),
+        historyEndDate: inDays(-1), generatedAt,
       })),
     );
     await api.post(`${base}/medicines/${med.id}/batches`).send({ batchNumber: 'SOON', expiryDate: inDays(3), quantity: 10 }).expect(201);

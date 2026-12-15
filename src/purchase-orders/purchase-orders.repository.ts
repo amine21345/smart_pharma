@@ -265,6 +265,16 @@ export class PurchaseOrdersRepository {
   }
 
   /** Draft, non-group orders among `ids` that belong to one of `pharmacyIds`, locked (group order creation). */
+  /** How many of these pharmacies are still in the organization; FOR SHARE so a concurrent detach waits. */
+  async countInOrg(organizationId: string, pharmacyIds: string[], tx: Executor) {
+    const rows = await tx
+      .select({ id: pharmacies.id })
+      .from(pharmacies)
+      .where(and(inArray(pharmacies.id, pharmacyIds), eq(pharmacies.organizationId, organizationId)))
+      .for('share');
+    return rows.length;
+  }
+
   lockDrafts(ids: string[], pharmacyIds: string[], tx: Executor) {
     return tx
       .select()
