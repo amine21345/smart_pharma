@@ -142,6 +142,8 @@ describe('Organizations, transfers & group orders (e2e)', () => {
     await api.post(`${A}/purchase-orders/${group.id}/send`).expect(200);
     // B can't leave while the group order still delivers to it (else receiving would write into a foreign pharmacy)
     expect((await api.delete(`${O}/pharmacies/${b.pharmacyId}`).expect(409)).body.message).toMatch(/group orders/);
+    // nor can the lead (it would then receive into B from outside the org)
+    expect((await api.delete(`${O}/pharmacies/${a.pharmacyId}`).expect(409)).body.message).toMatch(/group orders/);
     const lot =(p: string) => (p === a.pharmacyId ? 'G-A' : 'G-B');
     const received = (
       await api

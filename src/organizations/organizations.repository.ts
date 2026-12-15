@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { DB, type Db, type Executor } from '../db/db.module.js';
 import { forecasts, medicines, organizationMembers, organizations, pharmacies, purchaseOrderItems, purchaseOrders, users } from '../db/schema.js';
 
@@ -84,7 +84,7 @@ export class OrganizationsRepository {
     return row;
   }
 
-  /** Lines of the org's draft/sent group orders that deliver to this pharmacy. */
+  /** Lines of the org's draft/sent group orders that this pharmacy leads or that deliver to it. */
   async countOpenGroupLines(organizationId: string, pharmacyId: string, tx: Executor = this.db) {
     const [row] = await tx
       .select({ n: sql<number>`count(*)`.mapWith(Number) })
@@ -95,7 +95,7 @@ export class OrganizationsRepository {
         and(
           eq(purchaseOrders.organizationId, organizationId),
           inArray(purchaseOrders.status, ['draft', 'sent']),
-          eq(medicines.pharmacyId, pharmacyId),
+          or(eq(medicines.pharmacyId, pharmacyId), eq(purchaseOrders.pharmacyId, pharmacyId)),
         ),
       );
     return row.n;

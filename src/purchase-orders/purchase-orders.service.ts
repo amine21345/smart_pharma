@@ -227,9 +227,10 @@ export class PurchaseOrdersService {
       if (byId.size !== lines.length || byId.size !== items.length || items.some((i) => !byId.has(i.id))) {
         throw new BadRequestException('Give every item of the order exactly once');
       }
-      // Stock may only land in another pharmacy through a group order of an org it still belongs to.
-      const others = [...new Set(items.map((i) => i.pharmacyId))].filter((p) => p !== pharmacyId);
-      if (others.length && (!order.organizationId || (await this.orders.countInOrg(order.organizationId, others, tx)) !== others.length)) {
+      // Stock may only land in another pharmacy through a group order of an org that the lead AND every
+      // delivery pharmacy still belong to.
+      const all = [...new Set([pharmacyId, ...items.map((i) => i.pharmacyId)])];
+      if ((order.organizationId || all.length > 1) && (!order.organizationId || (await this.orders.countInOrg(order.organizationId, all, tx)) !== all.length)) {
         throw new ConflictException('A delivery pharmacy of this order is no longer in the organization');
       }
       for (const item of items) {
