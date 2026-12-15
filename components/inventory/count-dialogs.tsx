@@ -169,31 +169,33 @@ export function CountLines({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex max-w-md gap-2">
-        <Input
-          ref={search}
-          placeholder="Scan a pack, or search medicine or batch"
-          value={query}
-          onChange={(e) => {
-            setScan(undefined)
-            setQuery(e.target.value)
-          }}
-          onKeyDown={(e) => {
-            if (isGsKey(e)) {
-              e.preventDefault()
-              setQuery((v) => v + GS)
-            } else if (e.key === "Enter" && onScan(query)) e.preventDefault()
-          }}
-          autoFocus
-        />
-        <CameraScan
-          onScan={(raw) => {
-            if (!onScan(raw)) setQuery(raw.trim())
-          }}
-        />
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 shadow-xs">
+        <div className="flex w-full max-w-md gap-2">
+          <Input
+            ref={search}
+            placeholder="Scan a pack, or search medicine or batch"
+            value={query}
+            onChange={(e) => {
+              setScan(undefined)
+              setQuery(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (isGsKey(e)) {
+                e.preventDefault()
+                setQuery((v) => v + GS)
+              } else if (e.key === "Enter" && onScan(query)) e.preventDefault()
+            }}
+            autoFocus
+          />
+          <CameraScan
+            onScan={(raw) => {
+              if (!onScan(raw)) setQuery(raw.trim())
+            }}
+          />
+        </div>
+        {scan && <p className={scan.error ? "w-full text-sm text-destructive" : "w-full text-sm text-muted-foreground"}>{scan.note}</p>}
       </div>
-      {scan && <p className={scan.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{scan.note}</p>}
-      <ul className="divide-y rounded-lg border">
+      <ul className="divide-y rounded-xl border bg-card shadow-xs">
         {shown.map((l) => (
           <li key={l.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
             <div className="min-w-48 flex-1">
@@ -213,7 +215,7 @@ export function CountLines({
                 <span className="text-muted-foreground">expected </span>
                 {l.expected == null ? "—" : formatQty(l.expected)}
                 {l.difference != null && l.difference !== 0 && (
-                  <span className={l.difference < 0 ? "ml-2 text-destructive" : "ml-2 text-emerald-600"}>
+                  <span className={l.difference < 0 ? "ml-2 font-medium text-destructive" : "ml-2 font-medium text-success-foreground"}>
                     {l.difference > 0 ? "+" : ""}
                     {formatQty(l.difference)}
                     {money[l.id] && ` (${money[l.id]})`}
@@ -250,7 +252,7 @@ function LineInput({ countId, line, inputId, onEnter }: { countId: string; line:
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-2">
-        {line.counted != null && !pending && value === saved && <span className="text-xs text-muted-foreground">✓ counted</span>}
+        {line.counted != null && !pending && value === saved && <span className="text-xs text-success-foreground">✓ counted</span>}
         <Input
           id={inputId}
           type="number"

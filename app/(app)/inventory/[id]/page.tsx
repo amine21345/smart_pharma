@@ -1,6 +1,9 @@
-import Link from "next/link"
+import { ArrowLeftRight, Boxes, CalendarClock, ChartColumn, Gauge, History, Package, Tag, TrendingUp, Truck } from "lucide-react"
 import { Suspense } from "react"
+import { StatCard, StatCardSkeleton } from "@/components/dashboard/stat-card"
+import { EmptyState } from "@/components/empty-state"
 import { ForecastCard } from "@/components/forecast/forecast-card"
+import { BackLink, PageHeader } from "@/components/page-header"
 import { DeleteMedicineDialog, MedicineDialog } from "@/components/inventory/medicine-dialogs"
 import { StatusBadges } from "@/components/inventory/status-badges"
 import {
@@ -16,7 +19,7 @@ import { ANOMALY_LABELS, getAnomalies } from "@/lib/anomalies"
 import { ApiError } from "@/lib/api"
 import { salesSummary } from "@/lib/sales"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
@@ -35,16 +38,25 @@ import {
 export default function MedicinePage({ params }: PageProps<"/inventory/[id]">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Link href="/inventory" className="text-sm text-muted-foreground hover:underline">
-        ← Inventory
-      </Link>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <BackLink href="/inventory">Inventory</BackLink>
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-6">
+            <Skeleton className="h-14 w-full max-w-lg rounded-xl" />
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+              {Array.from({ length: 6 }, (_, i) => (
+                <StatCardSkeleton key={i} />
+              ))}
+            </div>
+            <Skeleton className="h-96 w-full rounded-xl" />
+          </div>
+        }
+      >
         <MedicineDetail params={params} />
       </Suspense>
     </div>
   )
 }
-
 
 async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">["params"] }) {
   const { id } = await params
@@ -53,22 +65,14 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
   const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: pharmacy.timezone })
   const canManage = pharmacy.role !== "staff" // adjust, delete, prices; the backend enforces this too
   const money = (n: number | null | undefined) => formatMoney(n, pharmacy.currency)
+  const expiryDays = m.nearestExpiry ? daysBetween(now, m.nearestExpiry) : null
 
   return (
     <>
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold">{m.name}</h1>
-          <StatusBadges statuses={medicineStatus(m, pharmacy.expiryWarningDays, now)} />
-          <div className="ml-auto flex gap-2">
-            <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock, priced: m.sellingPrice != null }]} defaultMedicineId={m.id} />
-            <ReceiveStockDialog medicineId={m.id} gtin={m.gtin} today={now} />
-            <MedicineDialog medicine={m} canPrice={canManage} />
-            {canManage && <DeleteMedicineDialog medicine={m} />}
-          </div>
-        </div>
-        <p className="text-muted-foreground">
-          {[
+      <PageHeader
+        title={m.name}
+        description={
+          [
             m.genericName,
             m.strength,
             m.form,
@@ -78,27 +82,74 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
             m.prescriptionRequired && "Prescription required",
           ]
             .filter(Boolean)
-            .join(" · ") || "No details"}
-        </p>
-        <dl className="mt-2 flex flex-wrap gap-8">
-          <Stat label="In stock" value={formatQty(m.stock)} />
-          <Stat label="Minimum" value={String(m.minStock)} />
-          <Stat label="Nearest expiry" value={m.nearestExpiry ?? "—"} />
-          <Stat label="Lead time" value={`${m.leadTimeDays} days`} />
-          <Stat label="Safety stock" value={m.safetyStock == null ? "Auto" : formatQty(Number(m.safetyStock))} />
-          <Stat label={m.packSize > 1 ? "Price per pack" : "Price"} value={m.sellingPrice == null ? "Not priced" : money(m.sellingPrice)} />
-          <Stat label="Tax" value={`${m.taxRate}%`} />
-          <Stat
-            label="Margin per unit (excl. tax)"
-            value={m.margin ? `${money(m.margin.amount)}${m.margin.percent == null ? "" : ` · ${m.margin.percent}%`}` : "—"}
-          />
-        </dl>
-        {m.sellingPrice != null && !m.margin && (
-          <p className="text-sm text-muted-foreground">Margin shows once a batch is received with a unit cost.</p>
-        )}
-      </div>
+            .join(" · ") || "No details"
+        }
+        actions={
+          <>
+            <NewSaleDialog medicines={[{ id: m.id, name: m.name, stock: m.stock, priced: m.sellingPrice != null }]} defaultMedicineId={m.id} />
+            <ReceiveStockDialog medicineId={m.id} gtin={m.gtin} today={now} />
+            <MedicineDialog medicine={m} canPrice={canManage} />
+            {canManage && <DeleteMedicineDialog medicine={m} />}
+          </>
+        }
+      >
+        <div className="mt-3">
+          <StatusBadges statuses={medicineStatus(m, pharmacy.expiryWarningDays, now)} />
+        </div>
+      </PageHeader>
 
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <section aria-label="Key figures" className="grid grid-cols-2 gap-4 *:min-w-0 md:grid-cols-3">
+        <StatCard
+          icon={Package}
+          label="In stock"
+          value={formatQty(m.stock)}
+          note={m.stock === 0 ? "nothing left to sell" : m.stock < m.minStock ? `${formatQty(m.minStock - m.stock)} below the minimum` : "usable units"}
+          tone={m.stock === 0 ? "destructive" : m.stock < m.minStock ? "warning" : "default"}
+        />
+        <StatCard icon={Gauge} label="Minimum" value={formatQty(m.minStock)} note="low-stock alert below this" />
+        <StatCard
+          icon={CalendarClock}
+          label="Nearest expiry"
+          value={<span className="max-sm:text-xl">{m.nearestExpiry ?? "—"}</span>}
+          note={
+            expiryDays == null
+              ? "no batch in stock"
+              : expiryDays < 0
+                ? "expired, still on the shelf"
+                : expiryDays === 0
+                  ? "expires today"
+                  : `in ${expiryDays} day${expiryDays === 1 ? "" : "s"}`
+          }
+          tone={expiryDays == null ? "default" : expiryDays < 0 ? "destructive" : expiryDays <= pharmacy.expiryWarningDays ? "warning" : "default"}
+        />
+        <StatCard
+          icon={Truck}
+          label="Lead time"
+          value={`${m.leadTimeDays} days`}
+          note={`safety stock ${m.safetyStock == null ? "auto" : formatQty(Number(m.safetyStock))}`}
+        />
+        <StatCard
+          icon={Tag}
+          label={m.packSize > 1 ? "Price per pack" : "Price"}
+          value={<span className="max-sm:text-xl">{m.sellingPrice == null ? "Not priced" : money(m.sellingPrice)}</span>}
+          note={m.sellingPrice == null ? "can’t be sold until priced" : `tax ${m.taxRate}%`}
+          tone={m.sellingPrice == null ? "warning" : "default"}
+        />
+        <StatCard
+          icon={TrendingUp}
+          label="Margin per unit"
+          value={<span className="max-sm:text-xl">{m.margin ? money(m.margin.amount) : "—"}</span>}
+          note={
+            m.margin
+              ? `${m.margin.percent == null ? "" : `${m.margin.percent}% · `}excl. tax`
+              : m.sellingPrice != null
+                ? "shows once a batch has a unit cost"
+                : "needs a price"
+          }
+        />
+      </section>
+
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <ForecastCard medicineId={m.id} now={now} />
       </Suspense>
 
@@ -107,7 +158,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
           <CardTitle>Units sold per week, last 12 months</CardTitle>
         </CardHeader>
         <CardContent>
-          <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
             <WeeklySales medicineId={m.id} from={addDays(now, -365)} />
           </Suspense>
         </CardContent>
@@ -116,10 +167,11 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
       <Card>
         <CardHeader>
           <CardTitle>Batches</CardTitle>
+          <CardDescription>Adjust, write off, return or recall one batch at a time.</CardDescription>
         </CardHeader>
         <CardContent>
           {m.batches.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No batches yet. Use “Receive stock” to add one.</p>
+            <EmptyState icon={Boxes} title="No batches yet" description="Use “Receive stock” to add one." />
           ) : (
             <Table>
               <TableHeader>
@@ -156,7 +208,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                       </TableCell>
                       <TableCell>{dateTime.format(new Date(b.receivedAt))}</TableCell>
                       <TableCell>
-                        <div className="flex flex-wrap justify-end gap-2">
+                        <div className="flex justify-end gap-2">
                           {canManage && <BatchDialog kind="adjust" batch={b} />}
                           {canManage && (
                             <WriteOffDialog batch={b} defaultCategory={b.recalledAt ? "recalled" : b.expired ? "expired" : "damaged"} />
@@ -180,7 +232,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
         </CardHeader>
         <CardContent>
           {m.priceHistory.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No price set yet.</p>
+            <EmptyState icon={Tag} title="No price set yet" description="Use “Edit” to set a selling price." />
           ) : (
             <Table>
               <TableHeader>
@@ -216,7 +268,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
         </CardHeader>
         <CardContent>
           {m.movements.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No stock movements yet.</p>
+            <EmptyState icon={ArrowLeftRight} title="No stock movements yet" description="Receiving, selling and write-offs show up here." />
           ) : (
             <Table>
               <TableHeader>
@@ -262,10 +314,10 @@ async function WeeklySales({ medicineId, from }: { medicineId: string; from: str
   try {
     ;[data, anomalies] = await Promise.all([salesSummary(medicineId, "week", from), getAnomalies({ medicineId, from })])
   } catch (err) {
-    if (err instanceof ApiError) return <p className="text-sm text-muted-foreground">Sales history is unavailable right now.</p>
+    if (err instanceof ApiError) return <EmptyState icon={History} title="Sales history is unavailable" description="The sales service didn’t answer. Reload the page to try again." />
     throw err
   }
-  if (data.length === 0) return <p className="text-sm text-muted-foreground">No sales in the last 12 months.</p>
+  if (data.length === 0) return <EmptyState icon={ChartColumn} title="No sales in the last 12 months" description="Sell it at the POS or import past sales to see the trend." />
   // Days flagged "worth checking" (dismissed ones left out) mark their week.
   const marks: Record<string, string[]> = {}
   for (const a of anomalies.filter((a) => a.status !== "dismissed"))
@@ -277,14 +329,5 @@ async function WeeklySales({ medicineId, from }: { medicineId: string; from: str
         <p className="mt-2 text-sm text-muted-foreground">Amber weeks have a day worth checking; hover a bar to see why.</p>
       )}
     </>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-    </div>
   )
 }

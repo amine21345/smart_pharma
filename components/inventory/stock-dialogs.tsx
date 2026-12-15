@@ -36,6 +36,7 @@ export function ReceiveStockDialog({ medicineId, gtin, today }: { medicineId: st
   return (
     <FormDialog
       trigger="Receive stock"
+      size="lg"
       title="Receive stock"
       description="Adds a batch, or tops up an existing batch with the same number and expiry."
       submitLabel="Receive"
@@ -133,6 +134,7 @@ export function WriteOffDialog({ batch, defaultCategory = "damaged" }: { batch: 
   return (
     <FormDialog
       trigger="Write off"
+      size="lg"
       triggerVariant="outline"
       triggerSize="sm"
       disabled={batch.quantity <= 0}

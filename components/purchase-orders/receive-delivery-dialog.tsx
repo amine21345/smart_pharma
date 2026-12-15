@@ -46,6 +46,7 @@ export function ReceiveDeliveryDialog({ orderId, items, today }: { orderId: stri
   return (
     <FormDialog
       trigger="Scan or import delivery"
+      size="lg"
       triggerVariant="outline"
       title="Receive delivery"
       description="Scan each pack, load the supplier's delivery file or read its invoice, then check every line against the packs. Nothing changes in stock until you press Receive; all lines are booked together, or none."
@@ -138,8 +139,8 @@ function DeliveryFields({
   }
 
   const check = (name: string) =>
-    low.has(name) && <span className="font-normal text-amber-700 dark:text-amber-400"> · check</span>
-  const flag = (name: string) => cn(low.has(name) && "border-amber-500 bg-amber-500/10")
+    low.has(name) && <span className="font-normal text-warning-foreground"> · check</span>
+  const flag = (name: string) => cn(low.has(name) && "border-warning bg-warning/10")
 
   return (
     <>
@@ -167,13 +168,13 @@ function DeliveryFields({
           </ul>
         )}
       </Field>
-      <div className="-mx-1 flex max-h-[50vh] flex-col gap-6 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {items.map((item) => {
           const f = (name: string) => `${name}:${item.id}` // same field names as the manual Receive dialog
           const fid = (name: string) => `${id}-${name}-${item.id}`
           return (
-            <fieldset key={item.id}>
-              <legend className="mb-3 font-medium">
+            <fieldset key={item.id} className="rounded-lg border p-4">
+              <legend className="-ml-1 px-1 font-medium">
                 {item.medicineName} <span className="font-normal text-muted-foreground">· {formatQty(item.quantity)} ordered</span>
               </legend>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -227,7 +228,7 @@ function DeliveryFields({
                 </Field>
               </div>
               <label className="mt-3 flex items-center gap-2 text-sm">
-                <input type="checkbox" name={f("checked")} required defaultChecked={v?.[f("checked")] === "on"} className="size-4" />
+                <input type="checkbox" name={f("checked")} required defaultChecked={v?.[f("checked")] === "on"} className="size-4 accent-primary" />
                 Checked against the packs
               </label>
             </fieldset>

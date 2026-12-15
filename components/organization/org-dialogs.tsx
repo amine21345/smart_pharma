@@ -150,11 +150,14 @@ export function GroupOrderDialog({
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 font-medium">Drafts</legend>
             {drafts.map((d) => (
-              <label key={d.id} className="flex items-center gap-3 text-sm">
-                <input type="checkbox" name="order" value={d.id} defaultChecked className="size-4" />
+              <label
+                key={d.id}
+                className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border p-3 text-sm transition-colors has-checked:border-primary/50 has-checked:bg-primary/5"
+              >
+                <input type="checkbox" name="order" value={d.id} defaultChecked className="size-4 accent-primary" />
                 <span className="font-medium">{d.pharmacyName}</span>
                 <span className="font-mono text-xs text-muted-foreground">#{d.id.slice(0, 8)}</span>
-                <span className="text-muted-foreground">
+                <span className="w-full pl-7 text-muted-foreground sm:ml-auto sm:w-auto sm:pl-0">
                   {d.supplierName ?? "no supplier"} · {d.itemCount} line{d.itemCount === 1 ? "" : "s"} · {formatQty(d.totalUnits)} units
                 </span>
               </label>

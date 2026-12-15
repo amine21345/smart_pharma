@@ -3,8 +3,10 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { Suspense } from "react"
 import { CloseCountDialog, CountLines } from "@/components/inventory/count-dialogs"
-import { Badge } from "@/components/ui/badge"
+import { CountStatusBadge } from "@/components/inventory/status-badges"
+import { BackLink, PageHeader } from "@/components/page-header"
 import { buttonVariants } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"
 import { getCurrentPharmacy } from "@/lib/auth"
@@ -16,10 +18,16 @@ export const metadata: Metadata = { title: "Stock count · SmartPharma" }
 export default function CountPage({ params, searchParams }: PageProps<"/inventory/counts/[id]">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Link href="/inventory/counts" className="text-sm text-muted-foreground hover:underline">
-        ← Stock counts
-      </Link>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <BackLink href="/inventory/counts">Stock counts</BackLink>
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-6">
+            <Skeleton className="h-14 w-full max-w-lg rounded-xl" />
+            <Skeleton className="h-[3.75rem] w-full rounded-xl" />
+            <Skeleton className="h-96 w-full rounded-xl" />
+          </div>
+        }
+      >
         <CountDetail params={params} searchParams={searchParams} />
       </Suspense>
     </div>
@@ -51,39 +59,52 @@ async function CountDetail({
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold">
-            {count.scope} <Badge variant={open ? "secondary" : "outline"}>{count.status}</Badge>
-          </h1>
-          <p className="text-muted-foreground">
+      <PageHeader
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {count.scope} <CountStatusBadge status={count.status} />
+          </span>
+        }
+        description={
+          <>
             {counted} of {count.lines.length} batches counted
             {open && !count.revealed && ". Enter what you see on the shelf: expected quantities stay hidden while counting."}
-          </p>
-          {count.note && <p className="text-sm text-muted-foreground">{count.note}</p>}
-        </div>
-        {open && canManage && (
-          <div className="flex flex-wrap gap-2">
-            <Link
-              href={review ? `/inventory/counts/${id}` : `/inventory/counts/${id}?review=true`}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              {review ? "Back to counting" : "Review differences"}
-            </Link>
-            <CloseCountDialog countId={id} action="cancel" description="Nothing changes in stock. The counted lines are kept in history." />
-            {review && (
-              <CloseCountDialog
-                countId={id}
-                action="approve"
-                disabled={counted < count.lines.length}
-                description={`${differing.length} batch${differing.length === 1 ? "" : "es"} will be adjusted (net ${money(net)} at cost). Each difference is applied to today’s stock, so sales made since counting are not counted as losses.`}
-              />
-            )}
-          </div>
+          </>
+        }
+        actions={
+          open &&
+          canManage && (
+            <>
+              <Link
+                href={review ? `/inventory/counts/${id}` : `/inventory/counts/${id}?review=true`}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                {review ? "Back to counting" : "Review differences"}
+              </Link>
+              <CloseCountDialog countId={id} action="cancel" description="Nothing changes in stock. The counted lines are kept in history." />
+              {review && (
+                <CloseCountDialog
+                  countId={id}
+                  action="approve"
+                  disabled={counted < count.lines.length}
+                  description={`${differing.length} batch${differing.length === 1 ? "" : "es"} will be adjusted (net ${money(net)} at cost). Each difference is applied to today’s stock, so sales made since counting are not counted as losses.`}
+                />
+              )}
+            </>
+          )
+        }
+      >
+        {count.note && <p className="mt-1 text-sm text-muted-foreground">{count.note}</p>}
+        {open && (
+          <Progress
+            value={count.lines.length ? (counted / count.lines.length) * 100 : 0}
+            aria-label="Batches counted"
+            className="mt-3 max-w-md"
+          />
         )}
-      </div>
+      </PageHeader>
       {review && counted < count.lines.length && (
-        <p className="text-sm text-muted-foreground">
+        <p className="rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
           {formatQty(count.lines.length - counted)} batches still to count before approving. Enter 0 for a batch that isn’t on the shelf.
           Clear a line’s number to have it recounted.
         </p>

@@ -1,5 +1,9 @@
+import { Building, CalendarClock, Package, PackageCheck, Send } from "lucide-react"
 import Link from "next/link"
 import { Suspense } from "react"
+import { StatCard, StatCardSkeleton } from "@/components/dashboard/stat-card"
+import { EmptyState } from "@/components/empty-state"
+import { BackLink, PageHeader } from "@/components/page-header"
 import { OrderStatusBadge } from "@/components/purchase-orders/order-status-badge"
 import { ReceiveDeliveryDialog } from "@/components/purchase-orders/receive-delivery-dialog"
 import {
@@ -22,10 +26,20 @@ import { formatQty, today } from "@/lib/stock"
 export default function PurchaseOrderPage({ params }: PageProps<"/purchase-orders/[id]">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Link href="/purchase-orders" className="text-sm text-muted-foreground hover:underline">
-        ← Purchase orders
-      </Link>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <BackLink href="/purchase-orders">Purchase orders</BackLink>
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-6">
+            <Skeleton className="h-14 w-full max-w-lg rounded-xl" />
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {Array.from({ length: 4 }, (_, i) => (
+                <StatCardSkeleton key={i} />
+              ))}
+            </div>
+            <Skeleton className="h-64 w-full rounded-xl" />
+          </div>
+        }
+      >
         <OrderDetail params={params} />
       </Suspense>
     </div>
@@ -49,12 +63,18 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
 
   return (
     <>
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-2xl font-semibold">Order #{o.id.slice(0, 8)}</h1>
-          <OrderStatusBadge status={o.status} />
-          {group && <Badge variant="outline">Group order</Badge>}
-          <div className="ml-auto flex gap-2">
+      <PageHeader
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span className="font-mono">Order #{o.id.slice(0, 8)}</span>
+            <OrderStatusBadge status={o.status} />
+            {o.late && <Badge variant="destructive">Late</Badge>}
+            {group && <Badge variant="outline">Group order</Badge>}
+          </span>
+        }
+        description={o.note ?? `${o.items.length} item${o.items.length === 1 ? "" : "s"}${o.supplierName ? ` from ${o.supplierName}` : ", no supplier yet"}`}
+        actions={
+          <>
             {draft && (
               <>
                 <EditOrderDialog order={o} suppliers={suppliers} />
@@ -73,24 +93,39 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 <ReceiveOrderDialog orderId={o.id} items={receiveItems} today={today(pharmacy.timezone)} />
               </>
             )}
-          </div>
-        </div>
-        {o.note && <p className="text-muted-foreground">{o.note}</p>}
-        <dl className="mt-2 flex flex-wrap gap-8">
-          <Stat label="Supplier" value={o.supplierName ?? "No supplier"} />
-          <Stat label="Units" value={formatQty(o.totalUnits)} />
-          <Stat label="Created" value={when(o.createdAt)} />
-          <Stat label="Sent" value={when(o.sentAt)} />
-          {o.status !== "draft" && <Stat label={o.late ? "Expected (late)" : "Expected"} value={when(o.expectedAt)} />}
-          <Stat label="Received" value={when(o.receivedAt)} />
-        </dl>
-        {group && (
-          <p className="text-sm text-muted-foreground">
-            Delivery split: {[...split].map(([name, units]) => `${name} ${formatQty(units)} units`).join(" · ")}. Receiving puts each line into its own
-            pharmacy’s stock.
-          </p>
+          </>
+        }
+      />
+
+      <section aria-label="Order figures" className="grid grid-cols-2 gap-4 *:min-w-0 lg:grid-cols-4">
+        <StatCard icon={Building} label="Supplier" value={<span className="text-xl">{o.supplierName ?? "No supplier"}</span>} note={draft && !o.supplierName ? "set it with “Edit order”" : undefined} tone={!o.supplierName && draft ? "warning" : "default"} />
+        <StatCard icon={Package} label="Units" value={formatQty(o.totalUnits)} note={`${o.items.length} item${o.items.length === 1 ? "" : "s"}`} />
+        <StatCard
+          icon={Send}
+          label={o.status === "draft" ? "Created" : "Sent"}
+          value={<span className="text-xl">{o.status === "draft" ? when(o.createdAt) : when(o.sentAt)}</span>}
+          note={o.status === "draft" ? "not sent yet" : `created ${when(o.createdAt)}`}
+        />
+        {received ? (
+          <StatCard icon={PackageCheck} label="Received" value={<span className="text-xl">{when(o.receivedAt)}</span>} note={o.expectedAt ? `expected ${when(o.expectedAt)}` : undefined} />
+        ) : (
+          <StatCard
+            icon={CalendarClock}
+            label="Expected"
+            value={<span className="text-xl">{when(o.expectedAt)}</span>}
+            note={o.late ? "late: check with the supplier" : draft ? "set once sent" : "delivery due"}
+            tone={o.late ? "destructive" : "default"}
+          />
         )}
-      </div>
+      </section>
+
+      {group && (
+        <p className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground shadow-xs">
+          <span className="font-medium text-foreground">Delivery split:</span>{" "}
+          {[...split].map(([name, units]) => `${name} ${formatQty(units)} units`).join(" · ")}. Receiving puts each line into its own
+          pharmacy’s stock.
+        </p>
+      )}
 
       <Card>
         <CardHeader>
@@ -98,7 +133,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
         </CardHeader>
         <CardContent>
           {o.items.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No items. Add some from Replenishment, or delete this draft.</p>
+            <EmptyState icon={Package} title="No items" description="Add some from Replenishment, or delete this draft." />
           ) : (
             <Table>
               <TableHeader>
@@ -167,13 +202,4 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
 async function withGtin<T extends { medicineId: string }>(items: T[]) {
   const gtin = new Map((await listAllMedicines()).map((m) => [m.id, m.gtin]))
   return items.map((i) => ({ ...i, gtin: gtin.get(i.medicineId) ?? null }))
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-    </div>
-  )
 }

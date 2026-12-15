@@ -1,11 +1,15 @@
+import { ArrowLeftRight, CalendarClock, CircleCheck, Package, PackageX, ShoppingCart } from "lucide-react"
 import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { Suspense } from "react"
 import { refreshForecasts, restoreSuggestion } from "@/app/(app)/replenishment/actions"
 import { ActionButton } from "@/components/action-button"
+import { StatCard, StatCardSkeleton } from "@/components/dashboard/stat-card"
+import { EmptyState } from "@/components/empty-state"
 import { StatusBadges } from "@/components/inventory/status-badges"
 import { RequestTransferDialog } from "@/components/organization/org-dialogs"
+import { PageHeader } from "@/components/page-header"
 import { AcceptDialog, DismissDialog } from "@/components/replenishment/replenishment-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -30,17 +34,67 @@ const longDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { dateSt
 export default function ReplenishmentPage({ searchParams }: PageProps<"/replenishment">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Replenishment</h1>
-          <p className="text-muted-foreground">Suggestions from the latest saved forecasts. Nothing is ordered until you accept and send it.</p>
-        </div>
-        <ActionButton action={refreshForecasts} label="Refresh forecasts" pendingLabel="Refreshing…" />
-      </div>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <PageHeader
+        title="Replenishment"
+        description="Suggestions from the latest saved forecasts. Nothing is ordered until you accept and send it."
+        actions={<ActionButton action={refreshForecasts} label="Refresh forecasts" pendingLabel="Refreshing…" />}
+      />
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {Array.from({ length: 4 }, (_, i) => (
+                <StatCardSkeleton key={i} />
+              ))}
+            </div>
+            <Skeleton className="h-[3.75rem] w-full rounded-xl" />
+            <Skeleton className="h-96 w-full rounded-xl" />
+          </div>
+        }
+      >
         <Suggestions searchParams={searchParams} />
       </Suspense>
     </div>
+  )
+}
+
+/** Counts over the suggestions still in play (dismissed ones left out), whatever the filter shows. */
+function Summary({ suggestions }: { suggestions: Suggestion[] }) {
+  const live = suggestions.filter((s) => !s.dismissed)
+  const toOrder = live.filter((s) => s.suggestedQuantity > 0)
+  const stockouts = live.filter((s) => s.stockout)
+  const transfers = live.filter((s) => s.transfer)
+  const expiry = live.filter((s) => s.expiryRisk.length > 0)
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+  return (
+    <section aria-label="Summary" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatCard
+        icon={ShoppingCart}
+        label="To order"
+        value={formatQty(toOrder.length)}
+        note={toOrder.length ? `${formatQty(toOrder.reduce((n, s) => n + s.suggestedQuantity, 0))} units suggested` : "nothing below target"}
+      />
+      <StatCard
+        icon={PackageX}
+        label="Stockout risk"
+        value={formatQty(stockouts.length)}
+        note={stockouts.length ? "forecast to run out of usable stock" : "no stockout forecast"}
+        tone={stockouts.length ? "destructive" : "default"}
+      />
+      <StatCard
+        icon={ArrowLeftRight}
+        label="Transfers"
+        value={formatQty(transfers.length)}
+        note={transfers.length ? `${plural(transfers.length, "medicine")} another location can spare` : "nothing to move between locations"}
+      />
+      <StatCard
+        icon={CalendarClock}
+        label="Expiry risk"
+        value={formatQty(expiry.length)}
+        note={expiry.length ? "medicines with stock likely to expire unsold" : "everything sells in time"}
+        tone={expiry.length ? "warning" : "default"}
+      />
+    </section>
   )
 }
 
@@ -66,26 +120,35 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
 
   return (
     <div className="flex flex-col gap-4">
-      <Form action="/replenishment" className="flex flex-wrap items-center gap-4">
+      {suggestions.length > 0 && <Summary suggestions={suggestions} />}
+      <Form action="/replenishment" className="flex flex-wrap items-center gap-4 rounded-xl border bg-card p-3 shadow-xs">
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="all" value="true" defaultChecked={showAll} className="size-4" />
+          <input type="checkbox" name="all" value="true" defaultChecked={showAll} className="size-4 accent-primary" />
           All medicines
         </label>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="dismissed" value="true" defaultChecked={showDismissed} className="size-4" />
+          <input type="checkbox" name="dismissed" value="true" defaultChecked={showDismissed} className="size-4 accent-primary" />
           Show dismissed{hidden > 0 && ` (${hidden})`}
         </label>
         <button type="submit" className={buttonVariants({ variant: "outline" })}>
           Filter
         </button>
+        <p className="ml-auto text-sm text-muted-foreground tabular-nums">
+          {rows.length} of {suggestions.length} medicine{suggestions.length === 1 ? "" : "s"} shown
+        </p>
       </Form>
 
       {rows.length === 0 ? (
-        <p className="py-12 text-center text-muted-foreground">
-          {suggestions.length === 0
-            ? "No medicines yet."
-            : "Nothing to reorder and no stockout or expiry risk. Tick “All medicines” to see everything."}
-        </p>
+        suggestions.length === 0 ? (
+          <EmptyState framed icon={Package} title="No medicines yet" description="Add medicines in Inventory; suggestions follow from their sales." />
+        ) : (
+          <EmptyState
+            framed
+            icon={CircleCheck}
+            title="Nothing needs action"
+            description="Nothing to reorder and no stockout or expiry risk. Tick “All medicines” to see everything."
+          />
+        )
       ) : (
         <Table>
           <TableHeader>
@@ -122,19 +185,20 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
                 <TableCell className={`text-right font-semibold tabular-nums ${s.suggestedQuantity ? "" : "text-muted-foreground"}`}>
                   {s.suggestedQuantity}
                 </TableCell>
-                <TableCell>
+                <TableCell className="min-w-44 whitespace-normal">
                   <div className="flex flex-wrap gap-1">
                     <StatusBadges statuses={flags(s)} />
                     {s.transfer && (
-                      <Badge variant="secondary">
+                      <Badge variant="secondary" className="h-auto whitespace-normal text-left">
+                        <ArrowLeftRight />
                         Transfer {s.transfer.quantity} from {s.transfer.fromPharmacyName}
                       </Badge>
                     )}
                     {s.dismissed && <Badge variant="outline">Dismissed</Badge>}
                   </div>
                 </TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-2">
+                <TableCell className="min-w-56">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <CollapsibleTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}>Why?</CollapsibleTrigger>
                     {s.transfer && canTransfer && (
                       <RequestTransferDialog medicineId={s.medicineId} medicineName={s.medicineName} transfer={s.transfer} />
@@ -187,7 +251,7 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
               {longDate(f.historyEnd)}: {n(f.units7)} units in 7 days · {n(f.units14)} in 14 · {n(f.units30)} in 30
             </>
           ) : (
-            <span className="text-amber-700 dark:text-amber-400">No forecast. Use “Refresh forecasts”.</span>
+            <span className="text-warning-foreground">No forecast. Use “Refresh forecasts”.</span>
           )}
         </Line>
         <Line label="Lead demand">
@@ -292,7 +356,7 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
       )}
       {s.expiryRisk.length > 0 && (
         <div>
-          <p className="font-medium text-amber-700 dark:text-amber-400">Likely to expire before they sell</p>
+          <p className="font-medium text-warning-foreground">Likely to expire before they sell</p>
           <ul className="mt-1 flex flex-col gap-1">
             {s.expiryRisk.map((b) => (
               <li key={b.batchId}>

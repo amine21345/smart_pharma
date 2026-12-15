@@ -32,8 +32,18 @@ export const getMe = cache(async (): Promise<Me> => {
   return api<Me>("/auth/me")
 })
 
-/** The pharmacy picked in the switcher, or the first one. Never trusts the cookie alone. */
-export async function getCurrentPharmacy(): Promise<Pharmacy> {
+/**
+ * The pharmacy picked in the switcher, or the first one. Never trusts the cookie alone.
+ * Undefined for a user with only an organization role; only the shell and /organization use this.
+ */
+export async function findCurrentPharmacy(): Promise<Pharmacy | undefined> {
   const [{ pharmacies }, selected] = await Promise.all([getMe(), getSelectedPharmacyId()])
   return pharmacies.find((p) => p.id === selected) ?? pharmacies[0]
+}
+
+/** Same, for everything pharmacy-scoped: a user without a pharmacy membership goes to /organization. */
+export async function getCurrentPharmacy(): Promise<Pharmacy> {
+  const pharmacy = await findCurrentPharmacy()
+  if (!pharmacy) redirect("/organization")
+  return pharmacy
 }

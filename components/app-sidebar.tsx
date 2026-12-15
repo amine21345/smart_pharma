@@ -3,6 +3,7 @@
 import {
   BarChart3,
   BrainCircuit,
+  Building2,
   ClipboardCheck,
   ClipboardList,
   LayoutDashboard,
@@ -38,6 +39,7 @@ type NavItem = { group: string; label: string; href: string; icon: LucideIcon; r
 /** The whole navigation. Add a page with one entry; `roles` limits who sees it (the pages check too). */
 export const NAV: NavItem[] = [
   { group: "Overview", label: "Dashboard", href: "/", icon: LayoutDashboard },
+  { group: "Overview", label: "Organization", href: "/organization", icon: Building2 },
   { group: "Sell", label: "POS", href: "/pos", icon: ShoppingCart },
   { group: "Sell", label: "Sales", href: "/sales", icon: Receipt },
   { group: "Stock", label: "Inventory", href: "/inventory", icon: Package },

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { getCurrentPharmacy, getMe } from "@/lib/auth"
+import { findCurrentPharmacy, getMe } from "@/lib/auth"
 
 // Every page in (app)/ requires a session. The sidebar's role-limited links and the account bar read
 // it behind <Suspense>, so the shell renders instantly and the page (children) isn't held up.
@@ -36,36 +36,48 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   )
 }
 
+// The shell must render without a pharmacy (a user with only an organization role): no switcher,
+// no bell, no role. Pharmacy pages then redirect to /organization through getCurrentPharmacy().
 async function RoleNav() {
-  const { role } = await getCurrentPharmacy()
-  return <AppNav role={role} />
+  const current = await findCurrentPharmacy()
+  return <AppNav role={current?.role} />
 }
 
 async function AccountBar() {
-  const [{ user, pharmacies }, current] = await Promise.all([getMe(), getCurrentPharmacy()])
+  const [{ user, pharmacies }, current] = await Promise.all([getMe(), findCurrentPharmacy()])
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-      <div className="min-w-0 truncate [&_select]:max-w-[14rem] sm:[&_select]:max-w-xs">
-        <PharmacySwitcher pharmacies={pharmacies} currentId={current.id} />
-      </div>
-      {/* ponytail: the seeds name demo pharmacies "... (example data)"; no is_demo column needed */}
-      {current.name.includes("(example data)") && (
-        <Badge variant="warning" className="shrink-0">
-          Example data
-        </Badge>
+      {current && (
+        <>
+          <div className="min-w-0 truncate [&_select]:max-w-[14rem] sm:[&_select]:max-w-xs">
+            <PharmacySwitcher pharmacies={pharmacies} currentId={current.id} />
+          </div>
+          {/* ponytail: the seeds name demo pharmacies "... (example data)"; no is_demo column needed */}
+          {current.name.includes("(example data)") && (
+            <Badge variant="warning" className="shrink-0">
+              Example data
+            </Badge>
+          )}
+        </>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
-        <Suspense fallback={null}>
-          <AlertsBell />
-        </Suspense>
-        <span aria-hidden className="mx-1 hidden h-5 w-px bg-border sm:block" />
+        {current && (
+          <>
+            <Suspense fallback={null}>
+              <AlertsBell />
+            </Suspense>
+            <span aria-hidden className="mx-1 hidden h-5 w-px bg-border sm:block" />
+          </>
+        )}
         <div className="hidden flex-col items-end leading-tight md:flex">
           <span className="text-sm font-medium">{user.fullName}</span>
-          <span className="text-xs text-muted-foreground capitalize">{current.role}</span>
+          {current && <span className="text-xs text-muted-foreground capitalize">{current.role}</span>}
         </div>
-        <Badge variant="neutral" className="hidden capitalize sm:inline-flex md:hidden">
-          {current.role}
-        </Badge>
+        {current && (
+          <Badge variant="neutral" className="hidden capitalize sm:inline-flex md:hidden">
+            {current.role}
+          </Badge>
+        )}
         <form action={logout}>
           <Button type="submit" variant="ghost" size="sm" aria-label="Sign out" className="text-muted-foreground">
             <LogOut />

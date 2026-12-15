@@ -1,9 +1,11 @@
+import { ArrowLeftRight, Building, Truck } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { Suspense } from "react"
-import { AMBER, GREEN } from "@/components/inventory/status-badges"
+import { EmptyState } from "@/components/empty-state"
 import { CancelTransferDialog, ReceiveTransferDialog, ShipTransferDialog } from "@/components/organization/org-dialogs"
-import { OrderStatusBadge } from "@/components/purchase-orders/order-status-badge"
+import { PageHeader } from "@/components/page-header"
+import { OrderStatusBadge, TransferStatusBadge } from "@/components/purchase-orders/order-status-badge"
 import { DeleteSupplierDialog, SupplierDialog, SupplierProductsDialog } from "@/components/purchase-orders/purchase-order-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -12,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { listAllMedicines } from "@/lib/inventory"
-import { type TransferStatus, listTransfers } from "@/lib/organizations"
+import { listTransfers } from "@/lib/organizations"
 import { PO_STATUSES, type PurchaseOrderStatus, listPurchaseOrders, listSupplierProducts, listSuppliers } from "@/lib/purchase-orders"
 import { formatQty } from "@/lib/stock"
 
@@ -24,20 +26,32 @@ const LABELS: Record<PurchaseOrderStatus, string> = { draft: "Drafts", sent: "Se
 export default function PurchaseOrdersPage({ searchParams }: PageProps<"/purchase-orders">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Purchase orders</h1>
-        <p className="text-muted-foreground">
-          Drafts are filled from <Link href="/replenishment" className="underline underline-offset-4">Replenishment</Link>. Mark an
-          order as sent once it’s placed, and receive it when the delivery arrives.
-        </p>
-      </div>
-      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+      <PageHeader
+        title="Purchase orders"
+        description={
+          <>
+            Drafts are filled from{" "}
+            <Link href="/replenishment" className="underline underline-offset-4 hover:text-foreground">
+              Replenishment
+            </Link>
+            . Mark an order as sent once it’s placed, and receive it when the delivery arrives.
+          </>
+        }
+      />
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-[3.75rem] w-full rounded-xl" />
+            <Skeleton className="h-64 w-full rounded-xl" />
+          </div>
+        }
+      >
         <Orders searchParams={searchParams} />
       </Suspense>
-      <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+      <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
         <Transfers />
       </Suspense>
-      <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+      <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
         <Suppliers />
       </Suspense>
     </div>
@@ -53,23 +67,37 @@ async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-ord
 
   return (
     <div className="flex flex-col gap-4">
-      <nav className="flex gap-1" aria-label="Order status">
-        {PO_STATUSES.map((s) => (
-          <Link
-            key={s}
-            href={`/purchase-orders?status=${s}`}
-            aria-current={s === status ? "page" : undefined}
-            className={buttonVariants({ variant: s === status ? "secondary" : "ghost", size: "sm" })}
-          >
-            {LABELS[s]}
-          </Link>
-        ))}
-      </nav>
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 shadow-xs">
+        <nav className="flex gap-1" aria-label="Order status">
+          {PO_STATUSES.map((s) => (
+            <Link
+              key={s}
+              href={`/purchase-orders?status=${s}`}
+              aria-current={s === status ? "page" : undefined}
+              className={buttonVariants({ variant: s === status ? "secondary" : "ghost", size: "sm" })}
+            >
+              {LABELS[s]}
+            </Link>
+          ))}
+        </nav>
+        <p className="ml-auto text-sm text-muted-foreground tabular-nums">
+          {orders.length} {status} order{orders.length === 1 ? "" : "s"}
+        </p>
+      </div>
 
       {orders.length === 0 ? (
-        <p className="py-12 text-center text-muted-foreground">
-          {status === "draft" ? "No draft orders. Accept a suggestion in Replenishment to start one." : `No ${status} orders.`}
-        </p>
+        <EmptyState
+          framed
+          icon={Truck}
+          title={`No ${status} orders`}
+          description={
+            status === "draft"
+              ? "Accept a suggestion in Replenishment to start one."
+              : status === "sent"
+                ? "Orders show up here once a draft is marked as sent."
+                : "Orders show up here once a delivery is received."
+          }
+        />
       ) : (
         <Table>
           <TableHeader>
@@ -125,13 +153,6 @@ async function Orders({ searchParams }: { searchParams: PageProps<"/purchase-ord
   )
 }
 
-const TRANSFER_STATUS: Record<TransferStatus, { label: string; className?: string }> = {
-  requested: { label: "Requested" },
-  shipped: { label: "Shipped", className: AMBER },
-  received: { label: "Received", className: GREEN },
-  cancelled: { label: "Cancelled" },
-}
-
 /** Phase 15: stock moved to and from the other pharmacies of the organization. Hidden for a single pharmacy. */
 async function Transfers() {
   const pharmacy = await getCurrentPharmacy()
@@ -150,7 +171,7 @@ async function Transfers() {
       </CardHeader>
       <CardContent>
         {transfers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No transfers yet.</p>
+          <EmptyState icon={ArrowLeftRight} title="No transfers yet" description="Replenishment suggests one when another location can spare stock." />
         ) : (
           <Table>
             <TableHeader>
@@ -169,7 +190,6 @@ async function Transfers() {
             <TableBody>
               {transfers.map((t) => {
                 const outgoing = t.fromPharmacyId === pharmacy.id
-                const s = TRANSFER_STATUS[t.status]
                 return (
                   <TableRow key={t.id}>
                     <TableCell className="font-medium">{t.medicineName}</TableCell>
@@ -180,9 +200,7 @@ async function Transfers() {
                     </TableCell>
                     <TableCell className="tabular-nums">{date.format(new Date(t.createdAt))}</TableCell>
                     <TableCell>
-                      <Badge variant={s.className ? "secondary" : "outline"} className={s.className}>
-                        {s.label}
-                      </Badge>
+                      <TransferStatusBadge status={t.status} />
                     </TableCell>
                     <TableCell>
                       {canAct && (
@@ -229,7 +247,7 @@ async function Suppliers() {
       </CardHeader>
       <CardContent>
         {suppliers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No suppliers yet.</p>
+          <EmptyState icon={Building} title="No suppliers yet" description={canManage ? "Use “Add supplier” to record who you order from and their prices." : "An owner or pharmacist adds the suppliers you order from."} />
         ) : (
           <Table>
             <TableHeader>

@@ -31,6 +31,7 @@ export function MedicineDialog({ medicine, canPrice }: { medicine?: MedicineFiel
   return (
     <FormDialog
       trigger={editing ? "Edit" : "Add medicine"}
+      size="lg"
       triggerVariant={editing ? "outline" : "default"}
       title={editing ? `Edit ${medicine.name}` : "Add medicine"}
       description={editing ? undefined : "Stock is added per batch once the medicine exists."}

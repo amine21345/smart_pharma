@@ -14,9 +14,11 @@ import {
   updateSupplier,
   updateSupplierProduct,
 } from "@/app/(app)/purchase-orders/actions"
+import { PackageSearch, XIcon } from "lucide-react"
+import { EmptyState } from "@/components/empty-state"
 import { FormDialog } from "@/components/form-dialog"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -195,6 +197,7 @@ export function ReceiveOrderDialog({ orderId, items, today }: { orderId: string;
   return (
     <FormDialog
       trigger="Receive"
+      size="lg"
       title="Receive order"
       description="Each line becomes a stock batch. All lines are booked together, or none."
       submitLabel="Receive"
@@ -205,14 +208,14 @@ export function ReceiveOrderDialog({ orderId, items, today }: { orderId: string;
       )}
     >
       {({ id, values: v }) => (
-        // ponytail: scrolls inside the dialog; a long order (dozens of lines) would want a table layout
-        <div className="-mx-1 flex max-h-[60vh] flex-col gap-6 overflow-y-auto px-1">
+        // ponytail: one block per line in the dialog's own scroll; a long order (dozens of lines) would want a table layout
+        <div className="flex flex-col gap-4">
           {items.map((item) => {
             const f = (name: string) => `${name}:${item.id}` // field name, also the key in `values`
             const fid = (name: string) => `${id}-${name}-${item.id}`
             return (
-              <fieldset key={item.id}>
-                <legend className="mb-3 font-medium">
+              <fieldset key={item.id} className="rounded-lg border p-4">
+                <legend className="-ml-1 px-1 font-medium">
                   {item.medicineName} <span className="font-normal text-muted-foreground">· {formatQty(item.quantity)} ordered</span>
                 </legend>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -288,8 +291,14 @@ export function SupplierProductsDialog({
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Products ({products.length})</DialogTrigger>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader>
+      <DialogContent size="xl" showCloseButton={false}>
+        <DialogHeader sticky>
+          <DialogClose
+            render={<Button type="button" variant="ghost" size="icon-sm" className="absolute top-4 right-4 text-muted-foreground" />}
+          >
+            <XIcon />
+            <span className="sr-only">Close</span>
+          </DialogClose>
           <DialogTitle>{supplier.name}: products and prices</DialogTitle>
           <DialogDescription>
             Price per unit. Orders are rounded up to whole packs and to the minimum order. The promised lead time is used until 3
@@ -297,9 +306,9 @@ export function SupplierProductsDialog({
           </DialogDescription>
         </DialogHeader>
         {products.length === 0 ? (
-          <p className="text-muted-foreground">No products yet.</p>
+          <EmptyState icon={PackageSearch} title="No products yet" description={canManage ? "Use “Add product” to list what this supplier sells and at what price." : "An owner or pharmacist lists what this supplier sells."} />
         ) : (
-          <div className="max-h-[60vh] overflow-y-auto">
+          <div>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -348,11 +357,14 @@ export function SupplierProductsDialog({
             </Table>
           </div>
         )}
-        {canManage && (
-          <div>
-            <ProductDialog supplierId={supplier.id} medicines={addable} />
-          </div>
-        )}
+        <DialogFooter sticky>
+          {canManage && (
+            <span className="mr-auto">
+              <ProductDialog supplierId={supplier.id} medicines={addable} />
+            </span>
+          )}
+          <DialogClose render={<Button variant="outline" size="sm" />}>Close</DialogClose>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -372,6 +384,7 @@ function ProductDialog({
   return (
     <FormDialog
       trigger={editing ? "Edit" : "Add product"}
+      size="lg"
       triggerVariant="outline"
       triggerSize="sm"
       disabled={!editing && medicines.length === 0}
