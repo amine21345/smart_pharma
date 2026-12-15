@@ -18,7 +18,7 @@ export type DashboardStats = {
 export type TopSeller = { medicineId: string; name: string; units: number }
 export type DailyMovement = { date: string; in: number; out: number }
 export type Alert = {
-  type: "out_of_stock" | "low_stock" | "expired" | "expiring"
+  type: "out_of_stock" | "low_stock" | "expired" | "expiring" | "recalled"
   severity: "critical" | "warning"
   medicineId: string
   medicineName: string
@@ -29,6 +29,7 @@ export type Alert = {
   expiryDate?: string
   quantity?: number
   days?: number
+  recallNote?: string | null
 }
 
 export async function getStats() {

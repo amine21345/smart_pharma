@@ -30,6 +30,9 @@ export type Batch = {
   expiryDate: string
   quantity: number
   unitCost: string | null
+  location: string | null // shelf, fridge, back store
+  recalledAt: string | null // recalled: not sellable, not counted as stock
+  recallNote: string | null
   receivedAt: string
   expired: boolean
 }
@@ -44,11 +47,13 @@ export type PriceChange = {
 /** Per unit, tax excluded, against the latest batch cost. Null until both a price and a cost exist. */
 export type Margin = { unitPrice: number; unitCost: number; amount: number; percent: number | null }
 export type MovementType = "receive" | "sale" | "adjust" | "return" | "expire"
+export type MovementCategory = "expired" | "damaged" | "recalled" | "lost" | "count" | "other"
 export type Movement = {
   id: string
   type: MovementType
   quantity: number // signed: + into stock, - out
   reason: string | null
+  category: MovementCategory | null // why stock was lost or corrected (write-offs, counts)
   createdAt: string
   batchNumber: string
 }
@@ -57,6 +62,7 @@ export type ExpiringBatch = {
   batchNumber: string
   expiryDate: string
   quantity: number
+  unitCost: number | null
   daysLeft: number
   medicineId: string
   medicineName: string

@@ -3,7 +3,13 @@ import { Suspense } from "react"
 import { ForecastCard } from "@/components/forecast/forecast-card"
 import { DeleteMedicineDialog, MedicineDialog } from "@/components/inventory/medicine-dialogs"
 import { StatusBadges } from "@/components/inventory/status-badges"
-import { BatchDialog, ReceiveStockDialog } from "@/components/inventory/stock-dialogs"
+import {
+  BatchDialog,
+  LocationDialog,
+  ReceiveStockDialog,
+  RecallDialog,
+  WriteOffDialog,
+} from "@/components/inventory/stock-dialogs"
 import { SalesChart } from "@/components/sales/sales-chart"
 import { NewSaleDialog } from "@/components/sales/sales-dialogs"
 import { ApiError } from "@/lib/api"
@@ -14,7 +20,16 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { getMedicine } from "@/lib/inventory"
-import { addDays, daysBetween, expiresIn, formatMoney, formatQty, medicineStatus, today } from "@/lib/stock"
+import {
+  MOVEMENT_CATEGORIES,
+  addDays,
+  daysBetween,
+  expiresIn,
+  formatMoney,
+  formatQty,
+  medicineStatus,
+  today,
+} from "@/lib/stock"
 
 export default function MedicinePage({ params }: PageProps<"/inventory/[id]">) {
   return (
@@ -112,6 +127,7 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                   <TableHead>Expiry</TableHead>
                   <TableHead className="text-right">Quantity</TableHead>
                   <TableHead className="text-right">Unit cost</TableHead>
+                  <TableHead>Location</TableHead>
                   <TableHead>Received</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -128,15 +144,24 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                           {b.quantity > 0 && (b.expired || days <= pharmacy.expiryWarningDays) && (
                             <StatusBadges statuses={[expiresIn(b.expired ? -1 : days)]} />
                           )}
+                          {b.recalledAt && <StatusBadges statuses={[{ label: "Recalled", tone: "red" }]} />}
                         </div>
+                        {b.recallNote && <p className="text-xs text-muted-foreground">{b.recallNote}</p>}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{formatQty(b.quantity)}</TableCell>
                       <TableCell className="text-right tabular-nums">{b.unitCost == null ? "—" : money(Number(b.unitCost))}</TableCell>
+                      <TableCell>
+                        <LocationDialog batch={b} />
+                      </TableCell>
                       <TableCell>{dateTime.format(new Date(b.receivedAt))}</TableCell>
                       <TableCell>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex flex-wrap justify-end gap-2">
                           {canManage && <BatchDialog kind="adjust" batch={b} />}
+                          {canManage && (
+                            <WriteOffDialog batch={b} defaultCategory={b.recalledAt ? "recalled" : b.expired ? "expired" : "damaged"} />
+                          )}
                           <BatchDialog kind="return" batch={b} />
+                          {canManage && <RecallDialog batch={b} />}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -214,7 +239,9 @@ async function MedicineDetail({ params }: { params: PageProps<"/inventory/[id]">
                       {mv.quantity > 0 ? "+" : ""}
                       {formatQty(mv.quantity)}
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{mv.reason ?? "—"}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {[mv.category && MOVEMENT_CATEGORIES[mv.category], mv.reason].filter(Boolean).join(" · ") || "—"}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

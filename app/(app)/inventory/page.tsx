@@ -4,8 +4,9 @@ import Link from "next/link"
 import { Suspense } from "react"
 import { ImportPricesDialog, MedicineDialog } from "@/components/inventory/medicine-dialogs"
 import { StatusBadges } from "@/components/inventory/status-badges"
+import { WriteOffExpiredDialog } from "@/components/inventory/stock-dialogs"
 import { buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -39,6 +40,9 @@ async function Actions() {
   const canPrice = role !== "staff"
   return (
     <div className="flex gap-2">
+      <Link href="/inventory/counts" className={buttonVariants({ variant: "outline" })}>
+        Stock counts
+      </Link>
       {canPrice && <ImportPricesDialog />}
       <MedicineDialog canPrice={canPrice} />
     </div>
@@ -46,15 +50,28 @@ async function Actions() {
 }
 
 async function ExpiringSoon() {
-  const { expiryWarningDays } = await getCurrentPharmacy()
+  const { expiryWarningDays, role, currency } = await getCurrentPharmacy()
   const batches = await getExpiring(expiryWarningDays)
   if (batches.length === 0) return null
+  const expired = batches.filter((b) => b.daysLeft < 0)
   return (
     <Card>
       <CardHeader>
         <CardTitle>
           {batches.length} batch{batches.length > 1 && "es"} expired or expiring within {expiryWarningDays} days
         </CardTitle>
+        {role !== "staff" && expired.length > 0 && (
+          <CardAction>
+            <WriteOffExpiredDialog
+              batches={expired.length}
+              units={expired.reduce((s, b) => s + b.quantity, 0)}
+              value={formatMoney(
+                expired.reduce((s, b) => s + b.quantity * (b.unitCost ?? 0), 0),
+                currency,
+              )}
+            />
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent>
         <ul className="flex flex-col gap-2 text-sm">

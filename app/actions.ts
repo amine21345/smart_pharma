@@ -79,6 +79,7 @@ export async function updatePharmacy(_: DialogState, form: FormData): Promise<Di
     receiptFooter: field(form, "receiptFooter"),
     paymentMethods: field(form, "paymentMethods"),
     maxStaffDiscountPercent: field(form, "maxStaffDiscountPercent"),
+    safetyStockFromRange: form.get("safetyStockFromRange") === "on" ? "true" : "",
   }
   try {
     await api(`/pharmacies/${(await getCurrentPharmacy()).id}`, {
@@ -94,6 +95,7 @@ export async function updatePharmacy(_: DialogState, form: FormData): Promise<Di
         // "cash, card, cheque" -> ["cash", "card", "cheque"]
         paymentMethods: [...new Set(values.paymentMethods.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean))],
         maxStaffDiscountPercent: Number(values.maxStaffDiscountPercent),
+        safetyStockFromRange: values.safetyStockFromRange === "true",
       }),
     })
   } catch (err) {

@@ -162,6 +162,7 @@ function Stat({
 function alertStatus(a: Alert): Status {
   if (a.type === "out_of_stock") return { label: "Out of stock", tone: "red" }
   if (a.type === "low_stock") return { label: "Low stock", tone: "amber" }
+  if (a.type === "recalled") return { label: "Recalled", tone: "red" }
   return expiresIn(a.type === "expired" ? -1 : (a.days ?? 0))
 }
 
@@ -183,7 +184,9 @@ async function Alerts() {
                   {a.medicineName}
                 </Link>
                 <span className="text-muted-foreground">
-                  {a.batchId
+                  {a.type === "recalled"
+                    ? `batch ${a.batchNumber} · ${formatQty(a.quantity ?? 0)} units to write off or return${a.recallNote ? ` · ${a.recallNote}` : ""}`
+                    : a.batchId
                     ? `batch ${a.batchNumber} · ${formatQty(a.quantity ?? 0)} units · ${a.expiryDate}`
                     : `${formatQty(a.stock ?? 0)} in stock, minimum ${a.minStock}`}
                 </span>

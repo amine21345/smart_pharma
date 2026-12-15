@@ -56,3 +56,13 @@ export function formatQty(n: number) {
 export function compactQty(n: number) {
   return n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 })
 }
+
+/** Write-off / correction categories (stock_movements.category). "count" is set by approved stock counts only. */
+export const MOVEMENT_CATEGORIES = {
+  expired: "Expired",
+  damaged: "Damaged / broken",
+  recalled: "Recalled",
+  lost: "Lost / stolen",
+  count: "Stock count",
+  other: "Other",
+} as const

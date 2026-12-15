@@ -1,7 +1,7 @@
 "use client"
 
 import { useActionState } from "react"
-import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
+import { Area, Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
 import { regenerateForecast } from "@/app/(app)/inventory/actions"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -11,12 +11,20 @@ import { compactQty } from "@/lib/stock"
 const config = {
   sold: { label: "Sold", color: "var(--chart-1)" },
   forecast: { label: "Forecast per day", color: "var(--chart-3)" },
+  range: { label: "Likely range", color: "var(--chart-3)" },
 } satisfies ChartConfig
 
 const shortDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
 
-/** One point per day: `sold` for past days, `forecast` (average units/day of its horizon step) after `historyEnd`. */
-export function ForecastChart({ data }: { data: { date: string; sold?: number; forecast?: number }[] }) {
+/**
+ * One point per day: `sold` for past days, `forecast` (average units/day of its horizon step) after `historyEnd`,
+ * `range` = its p10–p90 band, shaded (left out of the tooltip: a [low, high] pair reads badly there).
+ */
+export function ForecastChart({
+  data,
+}: {
+  data: { date: string; sold?: number; forecast?: number; range?: [number, number] }[]
+}) {
   return (
     <ChartContainer config={config} className="h-64 w-full">
       <ComposedChart data={data} margin={{ left: 0, right: 8 }}>
@@ -25,6 +33,15 @@ export function ForecastChart({ data }: { data: { date: string; sold?: number; f
         <YAxis tickLine={false} axisLine={false} width={40} tickFormatter={compactQty} />
         <ChartTooltip content={<ChartTooltipContent labelFormatter={(d) => shortDate(String(d))} />} />
         <Bar dataKey="sold" fill="var(--color-sold)" radius={2} />
+        <Area
+          dataKey="range"
+          type="stepAfter"
+          fill="var(--color-range)"
+          fillOpacity={0.15}
+          stroke="none"
+          tooltipType="none"
+          isAnimationActive={false}
+        />
         <Line
           dataKey="forecast"
           type="stepAfter"

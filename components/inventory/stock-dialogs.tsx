@@ -1,10 +1,18 @@
 "use client"
 
-import { changeBatch, receiveStock } from "@/app/(app)/inventory/actions"
+import {
+  changeBatch,
+  receiveStock,
+  recallBatch,
+  setBatchLocation,
+  writeOffBatch,
+  writeOffExpired,
+} from "@/app/(app)/inventory/actions"
 import { FormDialog } from "@/components/form-dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { formatQty } from "@/lib/stock"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { MOVEMENT_CATEGORIES, formatQty } from "@/lib/stock"
 
 export function ReceiveStockDialog({ medicineId, today }: { medicineId: string; today: string }) {
   return (
@@ -35,6 +43,10 @@ export function ReceiveStockDialog({ medicineId, today }: { medicineId: string; 
               <Input id={`${id}-unitCost`} name="unitCost" type="number" min={0} step={0.01} defaultValue={v?.unitCost} />
             </Field>
           </div>
+          <Field>
+            <FieldLabel htmlFor={`${id}-location`}>Location (optional)</FieldLabel>
+            <Input id={`${id}-location`} name="location" maxLength={50} placeholder="Shelf A3, fridge…" defaultValue={v?.location} />
+          </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-reason`}>Note (optional)</FieldLabel>
             <Input id={`${id}-reason`} name="reason" maxLength={300} placeholder="Delivery note, supplier…" defaultValue={v?.reason} />
@@ -91,5 +103,126 @@ export function BatchDialog({
         </>
       )}
     </FormDialog>
+  )
+}
+
+type BatchRef = { id: string; batchNumber: string; quantity: number }
+const WRITE_OFF_CATEGORIES = (["damaged", "expired", "recalled", "lost", "other"] as const).map((c) => [c, MOVEMENT_CATEGORIES[c]])
+
+/** Owner/pharmacist: units lost, with a required category (phase 19 reports losses by category). */
+export function WriteOffDialog({ batch, defaultCategory = "damaged" }: { batch: BatchRef; defaultCategory?: string }) {
+  return (
+    <FormDialog
+      trigger="Write off"
+      triggerVariant="outline"
+      triggerSize="sm"
+      disabled={batch.quantity <= 0}
+      title="Write off stock"
+      description={`Batch ${batch.batchNumber}, ${formatQty(batch.quantity)} in stock.`}
+      submitLabel="Write off"
+      submitVariant="destructive"
+      action={writeOffBatch.bind(null, batch.id)}
+    >
+      {({ id, values: v }) => (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor={`${id}-quantity`}>Units</FieldLabel>
+              <Input
+                id={`${id}-quantity`}
+                name="quantity"
+                type="number"
+                required
+                min={0.01}
+                max={batch.quantity}
+                step={0.01}
+                defaultValue={v?.quantity ?? batch.quantity}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${id}-category`}>Reason</FieldLabel>
+              <NativeSelect id={`${id}-category`} name="category" defaultValue={v?.category ?? defaultCategory} className="w-full">
+                {WRITE_OFF_CATEGORIES.map(([value, label]) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {label}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel htmlFor={`${id}-note`}>Note (optional)</FieldLabel>
+            <Input id={`${id}-note`} name="note" maxLength={300} defaultValue={v?.note} />
+          </Field>
+        </>
+      )}
+    </FormDialog>
+  )
+}
+
+/** Owner/pharmacist: recall blocks the batch from sale and stock until written off or returned. */
+export function RecallDialog({ batch }: { batch: BatchRef & { recalledAt: string | null } }) {
+  const lift = !!batch.recalledAt
+  return (
+    <FormDialog
+      trigger={lift ? "Lift recall" : "Recall"}
+      triggerVariant="outline"
+      triggerSize="sm"
+      title={lift ? "Lift the recall" : "Recall batch"}
+      description={
+        lift
+          ? `Batch ${batch.batchNumber} becomes sellable again. Only do this if the recall notice was withdrawn.`
+          : `Batch ${batch.batchNumber} can no longer be sold and stops counting as stock. It stays in alerts until you write it off or return it.`
+      }
+      submitLabel={lift ? "Lift recall" : "Recall"}
+      submitVariant={lift ? "default" : "destructive"}
+      action={recallBatch.bind(null, batch.id, lift)}
+    >
+      {lift
+        ? undefined
+        : ({ id, values: v }) => (
+            <Field>
+              <FieldLabel htmlFor={`${id}-note`}>Recall notice</FieldLabel>
+              <Input id={`${id}-note`} name="note" required maxLength={300} placeholder="Reference, supplier, reason" defaultValue={v?.note} />
+            </Field>
+          )}
+    </FormDialog>
+  )
+}
+
+export function LocationDialog({ batch }: { batch: { id: string; batchNumber: string; location: string | null } }) {
+  return (
+    <FormDialog
+      trigger={batch.location ?? "Set"}
+      triggerVariant="ghost"
+      triggerSize="sm"
+      title="Batch location"
+      description={`Where batch ${batch.batchNumber} is kept. Counts can be done by location.`}
+      submitLabel="Save"
+      action={setBatchLocation.bind(null, batch.id)}
+    >
+      {({ id, values: v }) => (
+        <Field>
+          <FieldLabel htmlFor={`${id}-location`}>Location</FieldLabel>
+          <Input id={`${id}-location`} name="location" maxLength={50} placeholder="Empty to clear" defaultValue={v?.location ?? batch.location ?? ""} />
+        </Field>
+      )}
+    </FormDialog>
+  )
+}
+
+/** Owner/pharmacist: one action for every expired batch with stock. */
+export function WriteOffExpiredDialog({ batches, units, value }: { batches: number; units: number; value: string }) {
+  return (
+    <FormDialog
+      trigger="Write off expired"
+      triggerVariant="outline"
+      disabled={batches === 0}
+      title="Write off expired stock"
+      description={`${batches} expired batch${batches === 1 ? "" : "es"}, ${formatQty(units)} units worth ${value} at cost, go to 0 with an “expired” movement each.`}
+      submitLabel="Write off all"
+      submitVariant="destructive"
+      action={writeOffExpired}
+    />
   )
 }

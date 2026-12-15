@@ -16,6 +16,7 @@ export type Pharmacy = {
   receiptFooter: string | null
   paymentMethods: string[] // accepted at the POS; "cash" is counted in the till
   maxStaffDiscountPercent: number
+  safetyStockFromRange: boolean // auto safety stock = forecast p90 − point over the lead time
   role: Role
 }
 export type Me = {

@@ -19,6 +19,11 @@ import { type Status, addDays, formatQty, today } from "@/lib/stock"
 export const metadata: Metadata = { title: "Replenishment · SmartPharma" }
 
 const COLUMNS = 8
+const SAFETY_SOURCE = {
+  auto: "(auto: half of the 7-day forecast)",
+  range: "(auto: forecast high estimate minus expected, over the lead time)",
+  override: "(set on the medicine)",
+} as const
 const longDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })
 
 export default function ReplenishmentPage({ searchParams }: PageProps<"/replenishment">) {
@@ -165,7 +170,7 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
           {n(s.leadDemand)} units expected to sell in the next {s.leadTimeDays} days
         </Line>
         <Line label="Safety stock">
-          {n(s.safetyStock)} {s.safetyStockSource === "auto" ? "(auto: half of the 7-day forecast)" : "(set on the medicine)"}
+          {n(s.safetyStock)} {SAFETY_SOURCE[s.safetyStockSource]}
         </Line>
         <Line label="Target">
           lead demand + safety stock = {n(s.leadDemand)} + {n(s.safetyStock)} = {n(s.targetStock)}

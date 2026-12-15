@@ -30,6 +30,7 @@ export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
           receiptFooter: pharmacy.receiptFooter ?? "",
           paymentMethods: pharmacy.paymentMethods.join(", "),
           maxStaffDiscountPercent: String(pharmacy.maxStaffDiscountPercent),
+          safetyStockFromRange: pharmacy.safetyStockFromRange ? "true" : "",
         }
         return (
           <>
@@ -110,6 +111,16 @@ export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
                 />
               </Field>
             </div>
+            <Field>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="safetyStockFromRange" defaultChecked={v.safetyStockFromRange === "true"} className="size-4" />
+                Safety stock from the forecast range
+              </label>
+              <FieldDescription>
+                Auto safety stock becomes the forecast’s high estimate minus its point over the lead time, instead of half the 7-day
+                forecast. The 30-day range is still too narrow (see the Model page), so this is off by default.
+              </FieldDescription>
+            </Field>
           </>
         )
       }}

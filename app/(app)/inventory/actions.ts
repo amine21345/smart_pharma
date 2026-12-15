@@ -98,6 +98,7 @@ export async function receiveStock(medicineId: string, _: FormState, form: FormD
     expiryDate: text(form, "expiryDate"),
     quantity: text(form, "quantity"),
     unitCost: text(form, "unitCost"),
+    location: text(form, "location"),
     reason: text(form, "reason"),
   }
   try {
@@ -108,6 +109,7 @@ export async function receiveStock(medicineId: string, _: FormState, form: FormD
         expiryDate: values.expiryDate,
         quantity: num(values.quantity),
         unitCost: num(values.unitCost),
+        location: values.location || undefined,
         reason: values.reason || undefined,
       }),
     })
@@ -132,6 +134,61 @@ export async function changeBatch(
     })
   } catch (err) {
     return failure(err, values)
+  }
+  refresh()
+  return { ok: true }
+}
+
+/** Owner/pharmacist: a loss with a category. */
+export async function writeOffBatch(batchId: string, _: FormState, form: FormData): Promise<FormState> {
+  const values = { quantity: text(form, "quantity"), category: text(form, "category"), note: text(form, "note") }
+  try {
+    await api(`${await pharmacyPath()}/batches/${batchId}/write-off`, {
+      method: "POST",
+      body: JSON.stringify({ quantity: num(values.quantity), category: values.category, note: values.note || undefined }),
+    })
+  } catch (err) {
+    return failure(err, values)
+  }
+  refresh()
+  return { ok: true }
+}
+
+/** Owner/pharmacist: recall (with the notice reference) or, when `lift`, end the recall. */
+export async function recallBatch(batchId: string, lift: boolean, _: FormState, form: FormData): Promise<FormState> {
+  const values = { note: text(form, "note") }
+  try {
+    await api(`${await pharmacyPath()}/batches/${batchId}/recall`, {
+      method: lift ? "DELETE" : "POST",
+      body: lift ? undefined : JSON.stringify({ note: values.note }),
+    })
+  } catch (err) {
+    return failure(err, values)
+  }
+  refresh()
+  return { ok: true }
+}
+
+export async function setBatchLocation(batchId: string, _: FormState, form: FormData): Promise<FormState> {
+  const values = { location: text(form, "location") }
+  try {
+    await api(`${await pharmacyPath()}/batches/${batchId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ location: values.location || null }),
+    })
+  } catch (err) {
+    return failure(err, values)
+  }
+  refresh()
+  return { ok: true }
+}
+
+/** Owner/pharmacist: every expired batch with stock to 0 (`expire` movements). */
+export async function writeOffExpired(): Promise<FormState> {
+  try {
+    await api(`${await pharmacyPath()}/write-off-expired`, { method: "POST", body: "{}" })
+  } catch (err) {
+    return failure(err)
   }
   refresh()
   return { ok: true }

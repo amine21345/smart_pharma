@@ -13,7 +13,7 @@ import { getCurrentPharmacy, getMe } from "@/lib/auth"
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-svh flex-col">
-      <header className="border-b bg-card">
+      <header className="border-b bg-card print:hidden">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 px-4">
           <Link href="/" className="flex items-center gap-2 font-semibold">
             <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -40,6 +40,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <Link href="/purchase-orders" className="hover:text-foreground">
               Orders
             </Link>
+            <Link href="/model" className="hover:text-foreground">
+              Model
+            </Link>
+            <Suspense fallback={null}>
+              <RoleLinks />
+            </Suspense>
           </nav>
           <Suspense fallback={<Skeleton className="ml-auto h-8 w-64" />}>
             <AccountBar />
@@ -48,6 +54,29 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 p-4">{children}</main>
     </div>
+  )
+}
+
+/** Reports for owners and pharmacists; team and audit trail for owners. */
+async function RoleLinks() {
+  const { role } = await getCurrentPharmacy()
+  if (role === "staff") return null
+  return (
+    <>
+      <Link href="/reports" className="hover:text-foreground">
+        Reports
+      </Link>
+      {role === "owner" && (
+        <>
+          <Link href="/team" className="hover:text-foreground">
+            Team
+          </Link>
+          <Link href="/audit" className="hover:text-foreground">
+            Audit
+          </Link>
+        </>
+      )}
+    </>
   )
 }
 

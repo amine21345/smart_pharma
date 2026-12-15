@@ -43,9 +43,15 @@ export async function ForecastCard({ medicineId, now }: { medicineId: string; no
               <div key={h.horizon}>
                 <dt className="text-sm text-muted-foreground">Next {h.horizon} days</dt>
                 <dd className="text-xl font-semibold tabular-nums">≈ {formatQty(Math.round(h.units))} units</dd>
+                {h.low !== null && h.high !== null && (
+                  <dd className="text-sm text-muted-foreground tabular-nums">
+                    likely {formatQty(Math.round(h.low))}–{formatQty(Math.round(h.high))}
+                  </dd>
+                )}
               </div>
             ))}
           </dl>
+          {forecast.horizons.some((h) => h.drivers.length > 0) && <WhyThisForecast forecast={forecast} />}
           {forecast.horizons.some((h) => h.method === "baseline") && (
             <p className="text-sm text-muted-foreground">
               Less than 15 months of sales history, so this uses the average of the last 7 days instead of the model.
@@ -85,6 +91,36 @@ function ForecastShell({
   )
 }
 
+function WhyThisForecast({ forecast }: { forecast: Forecast }) {
+  return (
+    <details className="rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Why this forecast?</summary>
+      <p className="mt-2 text-muted-foreground">
+        What moved each forecast most, compared with an average day in the training data. The likely range is where about 8 in 10
+        real outcomes fell when the model was tested.
+      </p>
+      <dl className="mt-3 grid gap-4 sm:grid-cols-3">
+        {forecast.horizons
+          .filter((h) => h.drivers.length > 0)
+          .map((h) => (
+            <div key={h.horizon}>
+              <dt className="text-muted-foreground">Next {h.horizon} days</dt>
+              {h.drivers.map((d) => (
+                <dd key={d.label} className="flex justify-between gap-2">
+                  <span>{d.label}</span>
+                  <span className="tabular-nums">
+                    {d.units >= 0 ? "+" : "−"}
+                    {formatQty(Math.abs(Math.round(d.units)))}
+                  </span>
+                </dd>
+              ))}
+            </div>
+          ))}
+      </dl>
+    </details>
+  )
+}
+
 function Generated({ forecast }: { forecast: Forecast }) {
   const model = forecast.horizons.every((h) => h.method === "baseline") ? (
     <Badge variant="outline">7-day average</Badge>
@@ -112,21 +148,25 @@ function timeAgo(iso: string) {
  * days 1–7 = units7/7, days 8–14 = (units14 − units7)/7, days 15–30 = (units30 − units14)/16.
  */
 function chartData(sold: { period: string; units: number }[], forecast: Forecast | null, now: string) {
-  const days = new Map<string, { date: string; sold?: number; forecast?: number }>()
+  const days = new Map<string, { date: string; sold?: number; forecast?: number; range?: [number, number] }>()
   const soldOn = new Map(sold.map((s) => [s.period, s.units]))
   for (let i = PAST_DAYS; i >= 1; i--) {
     const date = addDays(now, -i)
     days.set(date, { date, sold: soldOn.get(date) ?? 0 })
   }
   if (forecast) {
-    let prevUnits = 0, prevH = 0
-    for (const { horizon, units } of [...forecast.horizons].sort((a, b) => a.horizon - b.horizon)) {
-      const perDay = Math.max(0, (units - prevUnits) / (horizon - prevH)) // separate models per horizon: can dip below 0
+    const hasRange = forecast.horizons.every((h) => h.low !== null && h.high !== null)
+    let prevUnits = 0, prevLow = 0, prevHigh = 0, prevH = 0
+    for (const { horizon, units, low, high } of [...forecast.horizons].sort((a, b) => a.horizon - b.horizon)) {
+      // separate models per horizon: a step can dip below 0
+      const step = (total: number, prev: number) => Math.round(Math.max(0, (total - prev) / (horizon - prevH)) * 100) / 100
+      const perDay = step(units, prevUnits)
+      const range: [number, number] | undefined = hasRange ? [step(low!, prevLow), step(high!, prevHigh)] : undefined
       for (let d = prevH + 1; d <= horizon; d++) {
         const date = addDays(forecast.historyEnd, d)
-        days.set(date, { ...days.get(date), date, forecast: Math.round(perDay * 100) / 100 })
+        days.set(date, { ...days.get(date), date, forecast: perDay, range })
       }
-      ;[prevUnits, prevH] = [units, horizon]
+      ;[prevUnits, prevLow, prevHigh, prevH] = [units, low ?? 0, high ?? 0, horizon]
     }
   }
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date))

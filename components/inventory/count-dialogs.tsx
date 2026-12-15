@@ -1,0 +1,227 @@
+"use client"
+
+import { useState, useTransition } from "react"
+import { closeCount, countLine, createCount } from "@/app/(app)/inventory/counts/actions"
+import { FormDialog } from "@/components/form-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import type { CountLine } from "@/lib/stock-counts"
+import { formatQty } from "@/lib/stock"
+
+const SCOPES = {
+  full: "Full count: every batch with stock",
+  location: "One location (shelf, fridge…)",
+  stale: "Cycle count: medicines not counted in 90 days",
+  medicines: "Chosen medicines",
+} as const
+
+/** Owner/pharmacist. Only one count can be open at a time. */
+export function NewCountDialog({ medicines, disabled }: { medicines: { id: string; name: string }[]; disabled?: boolean }) {
+  return (
+    <FormDialog
+      trigger="New count"
+      disabled={disabled}
+      title="Start a stock count"
+      description="Takes the batches with stock in the scope. Counters won’t see the expected quantities. Sales can go on during the count."
+      submitLabel="Start counting"
+      action={createCount}
+    >
+      {({ id, values: v }) => <ScopeFields id={id} values={v} medicines={medicines} />}
+    </FormDialog>
+  )
+}
+
+function ScopeFields({
+  id,
+  values: v,
+  medicines,
+}: {
+  id: string
+  values?: Record<string, string>
+  medicines: { id: string; name: string }[]
+}) {
+  const [scope, setScope] = useState(v?.scope ?? "full")
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${id}-scope`}>What to count</FieldLabel>
+        <NativeSelect id={`${id}-scope`} name="scope" value={scope} onChange={(e) => setScope(e.target.value)} className="w-full">
+          {Object.entries(SCOPES).map(([value, label]) => (
+            <NativeSelectOption key={value} value={value}>
+              {label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </Field>
+      {scope === "location" && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-location`}>Location</FieldLabel>
+          <Input id={`${id}-location`} name="location" required maxLength={50} defaultValue={v?.location} />
+          <FieldDescription>As written on the batches (case doesn’t matter).</FieldDescription>
+        </Field>
+      )}
+      {scope === "medicines" && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-medicineIds`}>Medicines</FieldLabel>
+          <select
+            id={`${id}-medicineIds`}
+            name="medicineIds"
+            multiple
+            required
+            size={8}
+            className="w-full rounded-md border bg-transparent p-1 text-sm"
+          >
+            {medicines.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <FieldDescription>Ctrl/⌘-click to pick several.</FieldDescription>
+        </Field>
+      )}
+      <Field>
+        <FieldLabel htmlFor={`${id}-note`}>Note (optional)</FieldLabel>
+        <Input id={`${id}-note`} name="note" maxLength={300} defaultValue={v?.note} />
+      </Field>
+    </>
+  )
+}
+
+export function CloseCountDialog({
+  countId,
+  action,
+  description,
+  disabled,
+}: {
+  countId: string
+  action: "approve" | "cancel"
+  description: string
+  disabled?: boolean
+}) {
+  const approve = action === "approve"
+  return (
+    <FormDialog
+      trigger={approve ? "Approve count" : "Cancel count"}
+      triggerVariant={approve ? "default" : "outline"}
+      disabled={disabled}
+      title={approve ? "Approve this count?" : "Cancel this count?"}
+      description={description}
+      submitLabel={approve ? "Approve and adjust stock" : "Cancel count"}
+      submitVariant={approve ? "default" : "destructive"}
+      action={closeCount.bind(null, countId, action)}
+    />
+  )
+}
+
+/**
+ * The counting screen. The search box filters by medicine, batch number or barcode, so a scanner
+ * (types the GTIN + Enter) narrows the list to that medicine's batches.
+ */
+export function CountLines({
+  countId,
+  lines,
+  open,
+  revealed,
+  money,
+}: {
+  countId: string
+  lines: CountLine[]
+  open: boolean
+  revealed: boolean
+  money: Record<string, string> // preformatted difference values by line id (currency is server-side)
+}) {
+  const [query, setQuery] = useState("")
+  const q = query.trim().toLowerCase()
+  const shown = q
+    ? lines.filter(
+        (l) => l.medicineName.toLowerCase().includes(q) || l.batchNumber.toLowerCase().includes(q) || l.gtin === q,
+      )
+    : lines
+  return (
+    <div className="flex flex-col gap-3">
+      <Input
+        placeholder="Scan a barcode, or search medicine or batch"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        autoFocus
+        className="max-w-md"
+      />
+      <ul className="divide-y rounded-lg border">
+        {shown.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
+            <div className="min-w-48 flex-1">
+              <p className="font-medium">{l.medicineName}</p>
+              <p className="text-sm text-muted-foreground">
+                batch <span className="font-mono">{l.batchNumber}</span> · exp. {l.expiryDate}
+                {l.location && ` · ${l.location}`}
+                {l.recalled && (
+                  <Badge variant="destructive" className="ml-2">
+                    recalled
+                  </Badge>
+                )}
+              </p>
+            </div>
+            {revealed && (
+              <div className="text-sm tabular-nums">
+                <span className="text-muted-foreground">expected </span>
+                {l.expected == null ? "—" : formatQty(l.expected)}
+                {l.difference != null && l.difference !== 0 && (
+                  <span className={l.difference < 0 ? "ml-2 text-destructive" : "ml-2 text-emerald-600"}>
+                    {l.difference > 0 ? "+" : ""}
+                    {formatQty(l.difference)}
+                    {money[l.id] && ` (${money[l.id]})`}
+                  </span>
+                )}
+                {l.adjusted != null && l.adjusted !== l.difference && (
+                  <span className="ml-2 text-muted-foreground">applied {formatQty(l.adjusted)}</span>
+                )}
+              </div>
+            )}
+            {open ? (
+              <LineInput countId={countId} line={l} />
+            ) : (
+              <span className="w-28 text-right tabular-nums">{l.counted == null ? "—" : formatQty(l.counted)}</span>
+            )}
+          </li>
+        ))}
+        {shown.length === 0 && <li className="p-3 text-sm text-muted-foreground">Nothing matches “{query}”.</li>}
+      </ul>
+    </div>
+  )
+}
+
+/** Saves on Enter or when leaving the field. Empty + save = clear for a recount. */
+function LineInput({ countId, line }: { countId: string; line: CountLine }) {
+  const saved = line.counted == null ? "" : String(line.counted)
+  const [value, setValue] = useState(saved)
+  const [error, setError] = useState<string>()
+  const [pending, start] = useTransition()
+  const save = () => {
+    if (value === saved) return
+    start(async () => setError((await countLine(countId, line.id, value)).error))
+  }
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        {line.counted != null && !pending && value === saved && <span className="text-xs text-muted-foreground">✓ counted</span>}
+        <Input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step={0.01}
+          aria-label={`Counted units of batch ${line.batchNumber}`}
+          className="w-28 text-right"
+          value={value}
+          disabled={pending}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())}
+        />
+      </div>
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </div>
+  )
+}

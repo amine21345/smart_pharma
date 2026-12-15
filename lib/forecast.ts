@@ -8,7 +8,14 @@ export type Forecast = {
   modelVersion: string | null
   generatedAt: string
   historyEnd: string
-  horizons: { horizon: 7 | 14 | 30; units: number; method: "model" | "baseline" }[]
+  horizons: {
+    horizon: 7 | 14 | 30
+    units: number
+    low: number | null // p10–p90 range; null for forecasts saved before phase 11
+    high: number | null
+    method: "model" | "baseline"
+    drivers: { label: string; units: number }[] // top 3 model contributions vs an average day; [] for the baseline
+  }[]
 }
 export type ForecastResult = { forecast: Forecast | null; stale: boolean; error: ForecastError | null }
 

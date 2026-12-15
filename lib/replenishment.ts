@@ -21,7 +21,7 @@ export type Suggestion = {
   } | null
   leadDemand: number
   safetyStock: number
-  safetyStockSource: "auto" | "override"
+  safetyStockSource: "auto" | "range" | "override"
   targetStock: number
   suggestedQuantity: number // integer: max(0, ceil(target − usable − onOrder))
   stockout: { date: string; days: number } | null // within 30 days
