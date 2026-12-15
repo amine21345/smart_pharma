@@ -1,6 +1,6 @@
 "use client"
 
-import { Minus, Plus, X } from "lucide-react"
+import { Minus, Plus, ScanBarcode, ShoppingBasket, X } from "lucide-react"
 import Link from "next/link"
 import { useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react"
 import { checkout } from "@/app/(app)/pos/actions"
@@ -8,7 +8,7 @@ import { CameraScan, isGsKey } from "@/components/scan-input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { GS, parseGs1, sameGtin, scanGtin } from "@/lib/gs1"
@@ -221,20 +221,23 @@ export function Checkout({
       <div className="flex flex-col gap-4">
         <div className="relative">
           <div className="flex gap-2">
-            <Input
-              ref={search}
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={onSearchKey}
-              placeholder="Scan a barcode or type a name, then Enter"
-              aria-label="Scan or search"
-              className="h-12 text-base"
-            />
+            <div className="relative flex-1">
+              <ScanBarcode className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                ref={search}
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={onSearchKey}
+                placeholder="Scan a barcode or type a name, then Enter"
+                aria-label="Scan or search"
+                className="h-12 pl-11 text-base shadow-sm md:text-base"
+              />
+            </div>
             <CameraScan onScan={onCamera} />
           </div>
           {matches.length > 0 && (
-            <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border bg-popover shadow-md">
+            <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border bg-popover py-1 shadow-lg">
               {matches.map((m) => (
                 <li key={m.id}>
                   <button
@@ -273,9 +276,18 @@ export function Checkout({
         )}
 
         <Card>
+          <CardHeader className="border-b">
+            <CardTitle>Cart</CardTitle>
+            <CardAction className="self-center text-sm text-muted-foreground tabular-nums">
+              {cart.lines.length} item{cart.lines.length === 1 ? "" : "s"}
+            </CardAction>
+          </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {cart.lines.length === 0 ? (
-              <p className="py-10 text-center text-muted-foreground">Cart is empty. Scan or search to add items.</p>
+              <div className="flex flex-col items-center gap-2 py-10 text-center text-muted-foreground">
+                <ShoppingBasket className="size-8 text-muted-foreground/60" aria-hidden />
+                <p>Cart is empty. Scan or search to add items.</p>
+              </div>
             ) : (
               cart.lines.map((l, i) => {
                 const m = byId.get(l.medicineId)!
@@ -345,8 +357,8 @@ export function Checkout({
         </div>
       </div>
 
-      <Card className="h-fit lg:sticky lg:top-4">
-        <CardHeader>
+      <Card className="h-fit lg:sticky lg:top-20">
+        <CardHeader className="border-b">
           <CardTitle>Payment</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -354,16 +366,16 @@ export function Checkout({
             <Row label="Subtotal" value={money(priced?.gross ?? 0)} />
             {(priced?.discount ?? 0) > 0 && <Row label="Discounts" value={`− ${money(priced!.discount)}`} />}
             <Row label="of which tax" value={money(priced?.taxTotal ?? 0)} muted />
-            <div className="mt-1 flex justify-between border-t pt-2 text-lg font-semibold">
-              <dt>Total</dt>
-              <dd className="tabular-nums">{money(total)}</dd>
+            <div className="mt-2 flex items-baseline justify-between rounded-lg bg-secondary px-3 py-2.5 text-secondary-foreground">
+              <dt className="text-sm font-medium">Total</dt>
+              <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(total)}</dd>
             </div>
           </dl>
 
           <LineDiscount id={`${id}-sale`} label="Discount on total" value={cart.discount} onChange={(discount) => setCart((c) => ({ ...c, discount }))} />
           {pricingError && <p className="text-sm text-destructive">{pricingError}</p>}
           {overLimit && (
-            <p className="text-sm text-amber-700 dark:text-amber-400">
+            <p className="text-sm text-warning-foreground">
               Discounts above {discountLimit}% need an owner or pharmacist; this sale will be refused.
             </p>
           )}
@@ -418,7 +430,7 @@ export function Checkout({
               Split payment
             </Button>
             {remaining !== 0 && cart.lines.length > 0 && (
-              <p className={`text-sm ${remaining > 0 ? "text-amber-700 dark:text-amber-400" : "text-destructive"}`}>
+              <p className={`text-sm ${remaining > 0 ? "text-warning-foreground" : "text-destructive"}`}>
                 {remaining > 0 ? `${money(remaining)} still to pay` : `${money(-remaining)} too much`}
               </p>
             )}

@@ -35,6 +35,17 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "order.send": "Order sent",
   "order.receive": "Order received",
   "order.delete": "Draft order deleted",
+  // phase 15: organizations, transfers, group orders
+  "order.group_create": "Group order created",
+  "order.grouped": "Draft merged into a group order",
+  "transfer.request": "Transfer requested",
+  "transfer.ship": "Transfer shipped",
+  "transfer.receive": "Transfer received",
+  "transfer.cancel": "Transfer cancelled",
+  "org.attach": "Joined an organization",
+  "org.detach": "Left an organization",
+  "org.member_add": "Organization member added",
+  "org.member_remove": "Organization member removed",
 }
 
 export async function listAudit(q: { action?: string; from?: string; to?: string; userId?: string; page: number }) {

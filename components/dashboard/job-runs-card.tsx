@@ -5,11 +5,12 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { getCurrentPharmacy } from "@/lib/auth"
 import { type JobRun, getJobRuns } from "@/lib/automation"
 
-const SHOWN = 9 // three nights' worth, or three "Run now"s
+const SHOWN = 12 // three nights of 4 jobs, or three "Run now"s
 const LABELS: Record<string, string> = {
   refresh_forecasts: "Forecasts",
   detect_anomalies: "Anomaly check",
   live_accuracy: "Live accuracy",
+  email_digest: "Email digest",
 }
 
 function summary(r: JobRun) {
@@ -22,6 +23,7 @@ function summary(r: JobRun) {
     const scored = h.filter((x) => x.wape !== null)
     return scored.length ? scored.map((x) => `${x.horizon} d WAPE ${((x.wape ?? 0) * 100).toFixed(1)} %`).join(" · ") : "no matured forecasts with sales yet"
   }
+  if (r.job === "email_digest") return `${c.sent} sent (${c.optedIn} opted in)`
   return null
 }
 
@@ -42,13 +44,13 @@ export async function JobRunsCard() {
       </CardHeader>
       <CardContent>
         {runs.length ? (
-          <ul className="flex flex-col gap-2 text-sm">
+          <ul className="-my-2 divide-y text-sm">
             {runs.slice(0, SHOWN).map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center gap-x-2">
+              <li key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
                 <StatusBadges statuses={r.status === "ok" ? [] : [{ label: "Failed", tone: "red" }]} />
                 <span className="font-medium">{LABELS[r.job] ?? r.job}</span>
-                <span className="tabular-nums text-muted-foreground">{dateTime.format(new Date(r.startedAt))}</span>
-                <span className="w-full text-muted-foreground">{summary(r)}</span>
+                <span className="ml-auto text-xs tabular-nums text-muted-foreground">{dateTime.format(new Date(r.startedAt))}</span>
+                <span className="w-full text-xs text-muted-foreground">{summary(r)}</span>
               </li>
             ))}
           </ul>

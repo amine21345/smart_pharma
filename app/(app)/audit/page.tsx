@@ -1,9 +1,12 @@
+import { ScrollText } from "lucide-react"
 import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { redirect } from "next/navigation"
 import { Suspense } from "react"
+import { PageHeader } from "@/components/page-header"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -17,13 +20,11 @@ export const metadata: Metadata = { title: "Audit trail · SmartPharma" }
 export default function AuditPage({ searchParams }: PageProps<"/audit">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Audit trail</h1>
-        <p className="text-muted-foreground">
-          Who changed prices, gave large discounts, voided or refunded sales, changed stock or roles. Entries can’t be edited or deleted.
-        </p>
-      </div>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <PageHeader
+        title="Audit trail"
+        description="Who changed prices, gave large discounts, voided or refunded sales, changed stock or roles. Entries can’t be edited or deleted."
+      />
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <Entries searchParams={searchParams} />
       </Suspense>
     </div>
@@ -44,7 +45,7 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["se
 
   return (
     <>
-      <Form action="/audit" className="flex flex-wrap items-end gap-3">
+      <Form action="/audit" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3 shadow-xs">
         <label className="flex flex-col gap-1 text-sm">
           Action
           <NativeSelect name="action" defaultValue={filters.action ?? ""}>
@@ -76,7 +77,15 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["se
       </Form>
 
       {items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No entries.</p>
+        <Empty className="border bg-card">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ScrollText />
+            </EmptyMedia>
+            <EmptyTitle>No entries</EmptyTitle>
+            <EmptyDescription>Nothing was recorded for these filters.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <Table>
           <TableHeader>
@@ -90,7 +99,7 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["se
           <TableBody>
             {items.map((e) => (
               <TableRow key={e.id} className="align-top">
-                <TableCell className="whitespace-nowrap">{dateTime.format(new Date(e.createdAt))}</TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">{dateTime.format(new Date(e.createdAt))}</TableCell>
                 <TableCell>
                   {e.userId ? (
                     <Link href={`/audit?userId=${e.userId}`} className="underline-offset-4 hover:underline">
@@ -111,7 +120,7 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["se
       )}
 
       {pages > 1 && (
-        <div className="flex items-center gap-2 text-sm">
+        <nav aria-label="Pagination" className="flex items-center justify-end gap-2 text-sm">
           {page > 1 && (
             <Link href={href(page - 1)} className={buttonVariants({ variant: "outline", size: "sm" })}>
               Previous
@@ -125,7 +134,7 @@ async function Entries({ searchParams }: { searchParams: PageProps<"/audit">["se
               Next
             </Link>
           )}
-        </div>
+        </nav>
       )}
     </>
   )

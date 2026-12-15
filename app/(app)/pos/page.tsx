@@ -1,10 +1,13 @@
+import { CalendarDays, Store } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { Suspense } from "react"
+import { PageHeader } from "@/components/page-header"
 import { Checkout } from "@/components/pos/checkout"
 import { CloseTillDialog, OpenTillDialog } from "@/components/pos/till-dialogs"
 import { buttonVariants } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card } from "@/components/ui/card"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { listAllMedicines } from "@/lib/inventory"
@@ -15,8 +18,8 @@ export const metadata: Metadata = { title: "Point of sale · SmartPharma" }
 
 export default function PosPage() {
   return (
-    <div className="flex flex-col gap-4 py-6">
-      <Suspense fallback={<Skeleton className="h-[32rem] w-full" />}>
+    <div className="flex flex-col gap-6 py-6">
+      <Suspense fallback={<Skeleton className="h-[32rem] w-full rounded-xl" />}>
         <Till />
       </Suspense>
     </div>
@@ -31,12 +34,20 @@ async function Till() {
   if (!session) {
     return (
       <>
-        <Header canSeeDay={canSeeDay} />
+        <Header canSeeDay={canSeeDay} status="Till closed" />
         <Card>
-          <CardContent className="flex flex-col items-center gap-4 py-12 text-center">
-            <p className="text-muted-foreground">Open your till to start taking payments.</p>
-            <OpenTillDialog />
-          </CardContent>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Store />
+              </EmptyMedia>
+              <EmptyTitle>Your till is closed</EmptyTitle>
+              <EmptyDescription>Open it with the cash in the drawer to start taking payments.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <OpenTillDialog />
+            </EmptyContent>
+          </Empty>
         </Card>
       </>
     )
@@ -64,11 +75,21 @@ async function Till() {
   const opened = new Date(session.openedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: pharmacy.timezone })
   return (
     <>
-      <Header canSeeDay={canSeeDay}>
-        <span className="text-sm text-muted-foreground">
-          Till open since {opened} · {session.report.sales.count} sale{session.report.sales.count === 1 ? "" : "s"} · {money(session.report.sales.total)} · cash expected{" "}
-          {money(session.expectedCash)}
-        </span>
+      <Header
+        canSeeDay={canSeeDay}
+        status={
+          <span className="inline-flex flex-wrap items-center gap-x-2 tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-medium text-success-foreground">
+              <span className="size-2 rounded-full bg-success" aria-hidden />
+              Till open since {opened}
+            </span>
+            <span>
+              · {session.report.sales.count} sale{session.report.sales.count === 1 ? "" : "s"} · {money(session.report.sales.total)} · cash
+              expected {money(session.expectedCash)}
+            </span>
+          </span>
+        }
+      >
         <CloseTillDialog sessionId={session.id} expectedCash={session.expectedCash} currency={pharmacy.currency} />
       </Header>
       <Checkout
@@ -82,18 +103,22 @@ async function Till() {
   )
 }
 
-function Header({ canSeeDay, children }: { canSeeDay: boolean; children?: React.ReactNode }) {
+function Header({ canSeeDay, status, children }: { canSeeDay: boolean; status: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <h1 className="text-2xl font-semibold">Point of sale</h1>
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-        {children}
-        {canSeeDay && (
-          <Link href="/pos/day" className={buttonVariants({ variant: "ghost" })}>
-            Day report
-          </Link>
-        )}
-      </div>
-    </div>
+    <PageHeader
+      title="Point of sale"
+      description={status}
+      actions={
+        <>
+          {canSeeDay && (
+            <Link href="/pos/day" className={buttonVariants({ variant: "ghost" })}>
+              <CalendarDays />
+              Day report
+            </Link>
+          )}
+          {children}
+        </>
+      }
+    />
   )
 }

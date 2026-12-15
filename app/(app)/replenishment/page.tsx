@@ -5,6 +5,7 @@ import { Suspense } from "react"
 import { refreshForecasts, restoreSuggestion } from "@/app/(app)/replenishment/actions"
 import { ActionButton } from "@/components/action-button"
 import { StatusBadges } from "@/components/inventory/status-badges"
+import { RequestTransferDialog } from "@/components/organization/org-dialogs"
 import { AcceptDialog, DismissDialog } from "@/components/replenishment/replenishment-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -44,7 +45,7 @@ export default function ReplenishmentPage({ searchParams }: PageProps<"/replenis
 }
 
 /** Worth a look: something to order, or a flag. */
-const needsAction = (s: Suggestion) => s.suggestedQuantity > 0 || !!s.stockout || s.expiryRisk.length > 0
+const needsAction = (s: Suggestion) => s.suggestedQuantity > 0 || !!s.transfer || !!s.stockout || s.expiryRisk.length > 0
 
 function flags(s: Suggestion): Status[] {
   const out: Status[] = []
@@ -59,6 +60,7 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
   const showDismissed = sp.dismissed === "true"
   const [suggestions, suppliers, pharmacy] = await Promise.all([listSuggestions(), listSuppliers(), getCurrentPharmacy()])
   const now = today(pharmacy.timezone)
+  const canTransfer = pharmacy.role !== "staff" // the backend enforces this too
   const rows = suggestions.filter((s) => (showAll || needsAction(s)) && (showDismissed || !s.dismissed))
   const hidden = suggestions.filter((s) => s.dismissed).length
 
@@ -112,7 +114,10 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatQty(s.stockNow)}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatQty(s.usableStock)}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatQty(s.onOrder)}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatQty(s.onOrder)}
+                  {s.incomingTransfers > 0 && <div className="text-xs text-muted-foreground">+{formatQty(s.incomingTransfers)} transfer</div>}
+                </TableCell>
                 <TableCell className="text-right tabular-nums">{s.forecast ? formatQty(s.forecast.units7) : "—"}</TableCell>
                 <TableCell className={`text-right font-semibold tabular-nums ${s.suggestedQuantity ? "" : "text-muted-foreground"}`}>
                   {s.suggestedQuantity}
@@ -120,12 +125,20 @@ async function Suggestions({ searchParams }: { searchParams: PageProps<"/repleni
                 <TableCell>
                   <div className="flex flex-wrap gap-1">
                     <StatusBadges statuses={flags(s)} />
+                    {s.transfer && (
+                      <Badge variant="secondary">
+                        Transfer {s.transfer.quantity} from {s.transfer.fromPharmacyName}
+                      </Badge>
+                    )}
                     {s.dismissed && <Badge variant="outline">Dismissed</Badge>}
                   </div>
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-2">
                     <CollapsibleTrigger className={buttonVariants({ variant: "ghost", size: "sm" })}>Why?</CollapsibleTrigger>
+                    {s.transfer && canTransfer && (
+                      <RequestTransferDialog medicineId={s.medicineId} medicineName={s.medicineName} transfer={s.transfer} />
+                    )}
                     <AcceptDialog suggestion={s} suppliers={suppliers} />
                     {s.dismissed ? (
                       <ActionButton action={restoreSuggestion.bind(null, s.medicineId)} label="Restore" pendingLabel="Restoring…" />
@@ -190,9 +203,26 @@ function Why({ s, arrival }: { s: Suggestion; arrival: string }) {
           {n(s.usableStock)} in batches expiring after {arrival} ({n(s.stockNow)} usable today)
         </Line>
         <Line label="On order">{n(s.onOrder)} on draft and sent purchase orders</Line>
+        {(s.incomingTransfers > 0 || s.transfer) && (
+          <Line label="Incoming transfers">{n(s.incomingTransfers)} requested or shipped from other pharmacies of the organization</Line>
+        )}
+        {s.transfer && (
+          <Line label="Transfer first">
+            <span className="font-medium">
+              {s.transfer.quantity} from {s.transfer.fromPharmacyName}
+            </span>
+            :{" "}
+            {s.transfer.reason === "surplus"
+              ? `it holds ${n(s.transfer.theirStock)}, ${s.transfer.surplus} above its own target of ${n(s.transfer.theirTarget)}`
+              : `≈ ${n(s.transfer.unitsAtRisk)} of its units will likely expire before they sell there`}
+            . Without the transfer the order would be {s.transfer.orderWithoutTransfer}.
+          </Line>
+        )}
         <Line label="Needed">
           <span className="font-mono">
-            max(0, ⌈{n(s.targetStock)} − {n(s.usableStock)} − {n(s.onOrder)}⌉) = {s.neededQuantity}
+            max(0, ⌈{n(s.targetStock)} − {n(s.usableStock)} − {n(s.onOrder)}
+            {(s.incomingTransfers > 0 || s.transfer) && ` − ${n(s.incomingTransfers)}`}
+            {s.transfer && ` − ${s.transfer.quantity}`}⌉) = {s.neededQuantity}
           </span>
         </Line>
         <Line label="Shelf-life cap">

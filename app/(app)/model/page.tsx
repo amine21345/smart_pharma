@@ -1,5 +1,8 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import { Target } from "lucide-react"
+import { StatCard } from "@/components/dashboard/stat-card"
+import { PageHeader } from "@/components/page-header"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -17,11 +20,8 @@ const longDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { dateSt
 export default function ModelPage() {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Forecasting model</h1>
-        <p className="text-muted-foreground">How accurate the demand forecasts are, measured against two simple baselines.</p>
-      </div>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <PageHeader title="Forecasting model" description="How accurate the demand forecasts are, measured against two simple baselines." />
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <ModelInsights />
       </Suspense>
     </div>
@@ -102,6 +102,22 @@ async function ModelInsights() {
 function Offline({ version, horizons }: { version: string; horizons: OfflineHorizon[] }) {
   const sorted = [...horizons].sort((a, b) => a.horizon - b.horizon)
   return (
+    <>
+    <div className="grid gap-4 sm:grid-cols-3">
+      {sorted.map((h) => {
+        const model = h.test[h.model].wape
+        const gain = (h.test[h.best_baseline].wape - model) / h.test[h.best_baseline].wape
+        return (
+          <StatCard
+            key={h.horizon}
+            icon={Target}
+            label={`${h.horizon}-day forecast error`}
+            value={pct(model)}
+            note={`${pct(Math.abs(gain))} ${gain >= 0 ? "better" : "worse"} than “${BASELINES[h.best_baseline].toLowerCase()}” (WAPE, 2019)`}
+          />
+        )
+      })}
+    </div>
     <Card>
       <CardHeader>
         <CardTitle>Offline test</CardTitle>
@@ -173,6 +189,7 @@ function Offline({ version, horizons }: { version: string; horizons: OfflineHori
         <WeakSpots horizons={sorted} />
       </CardContent>
     </Card>
+    </>
   )
 }
 

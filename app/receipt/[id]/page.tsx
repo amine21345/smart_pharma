@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { Suspense } from "react"
-import { PrintButton } from "@/components/pos/print-button"
+import { ReceiptActions } from "@/components/pos/receipt-actions"
 import { ApiError } from "@/lib/api"
 import { getCurrentPharmacy } from "@/lib/auth"
 import { getSale } from "@/lib/sales"
@@ -43,7 +43,7 @@ async function Receipt({ params }: { params: PageProps<"/receipt/[id]">["params"
 
   return (
     <>
-      <PrintButton />
+      <ReceiptActions saleId={sale.id} receiptNumber={sale.receiptNumber} />
       <article className="w-[80mm] bg-white p-3 font-mono text-[11px] leading-snug text-black shadow print:shadow-none">
         <header className="mb-2 text-center">
           <div className="text-sm font-bold">{pharmacy.name}</div>

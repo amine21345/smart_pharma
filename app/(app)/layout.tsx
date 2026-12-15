@@ -1,107 +1,78 @@
-import { Pill } from "lucide-react"
-import Link from "next/link"
+import { LogOut } from "lucide-react"
 import { Suspense } from "react"
 import { logout } from "@/app/actions"
 import { AlertsBell } from "@/components/alerts-bell"
+import { AppNav, AppSidebar } from "@/components/app-sidebar"
 import { PharmacySwitcher } from "@/components/pharmacy-switcher"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { getCurrentPharmacy, getMe } from "@/lib/auth"
 
-// Every page in (app)/ requires a session. The header reads it behind <Suspense>, so the shell
-// renders instantly and the page itself (children) isn't held up by this request.
+// Every page in (app)/ requires a session. The sidebar's role-limited links and the account bar read
+// it behind <Suspense>, so the shell renders instantly and the page (children) isn't held up.
+// ponytail: the sidebar always starts expanded; reading its cookie here would suspend the whole shell.
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-svh flex-col">
-      <header className="border-b bg-card print:hidden">
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 px-4">
-          <Link href="/" className="flex items-center gap-2 font-semibold">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Pill className="size-4" />
-            </span>
-            SmartPharma
-          </Link>
-          <nav className="flex gap-4 text-sm text-muted-foreground">
-            <Link href="/" className="hover:text-foreground">
-              Dashboard
-            </Link>
-            <Link href="/inventory" className="hover:text-foreground">
-              Inventory
-            </Link>
-            <Link href="/pos" className="hover:text-foreground">
-              POS
-            </Link>
-            <Link href="/sales" className="hover:text-foreground">
-              Sales
-            </Link>
-            <Link href="/replenishment" className="hover:text-foreground">
-              Replenishment
-            </Link>
-            <Link href="/purchase-orders" className="hover:text-foreground">
-              Orders
-            </Link>
-            <Link href="/model" className="hover:text-foreground">
-              Model
-            </Link>
-            <Suspense fallback={null}>
-              <RoleLinks />
-            </Suspense>
-          </nav>
-          <Suspense fallback={<Skeleton className="ml-auto h-8 w-64" />}>
+    <SidebarProvider className="print:block">
+      <AppSidebar>
+        <Suspense fallback={<AppNav />}>
+          <RoleNav />
+        </Suspense>
+      </AppSidebar>
+      <SidebarInset className="min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-card/90 px-3 backdrop-blur supports-backdrop-filter:bg-card/80 sm:px-4 print:hidden">
+          <SidebarTrigger className="-ml-1 text-muted-foreground" />
+          <Suspense fallback={<Skeleton className="h-8 w-full max-w-md" />}>
             <AccountBar />
           </Suspense>
-        </div>
-      </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 p-4">{children}</main>
-    </div>
+        </header>
+        <main id="main" className="mx-auto w-full max-w-[90rem] flex-1 px-4 pb-6 sm:px-6 lg:px-8 print:max-w-none print:p-0">
+          {children}
+        </main>
+      </SidebarInset>
+    </SidebarProvider>
   )
 }
 
-/** Reports for owners and pharmacists; team and audit trail for owners. */
-async function RoleLinks() {
+async function RoleNav() {
   const { role } = await getCurrentPharmacy()
-  if (role === "staff") return null
-  return (
-    <>
-      <Link href="/reports" className="hover:text-foreground">
-        Reports
-      </Link>
-      {role === "owner" && (
-        <>
-          <Link href="/team" className="hover:text-foreground">
-            Team
-          </Link>
-          <Link href="/audit" className="hover:text-foreground">
-            Audit
-          </Link>
-        </>
-      )}
-    </>
-  )
+  return <AppNav role={role} />
 }
 
 async function AccountBar() {
   const [{ user, pharmacies }, current] = await Promise.all([getMe(), getCurrentPharmacy()])
   return (
-    <div className="ml-auto flex items-center gap-3">
-      <Suspense fallback={null}>
-        <AlertsBell />
-      </Suspense>
-      <PharmacySwitcher pharmacies={pharmacies} currentId={current.id} />
+    <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <div className="min-w-0 truncate [&_select]:max-w-[14rem] sm:[&_select]:max-w-xs">
+        <PharmacySwitcher pharmacies={pharmacies} currentId={current.id} />
+      </div>
       {/* ponytail: the seeds name demo pharmacies "... (example data)"; no is_demo column needed */}
       {current.name.includes("(example data)") && (
-        <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">
+        <Badge variant="warning" className="shrink-0">
           Example data
         </Badge>
       )}
-      <Badge variant="secondary">{current.role}</Badge>
-      <span className="hidden text-sm text-muted-foreground sm:inline">{user.fullName}</span>
-      <form action={logout}>
-        <Button type="submit" variant="ghost" size="sm">
-          Sign out
-        </Button>
-      </form>
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+        <Suspense fallback={null}>
+          <AlertsBell />
+        </Suspense>
+        <span aria-hidden className="mx-1 hidden h-5 w-px bg-border sm:block" />
+        <div className="hidden flex-col items-end leading-tight md:flex">
+          <span className="text-sm font-medium">{user.fullName}</span>
+          <span className="text-xs text-muted-foreground capitalize">{current.role}</span>
+        </div>
+        <Badge variant="neutral" className="hidden capitalize sm:inline-flex md:hidden">
+          {current.role}
+        </Badge>
+        <form action={logout}>
+          <Button type="submit" variant="ghost" size="sm" aria-label="Sign out" className="text-muted-foreground">
+            <LogOut />
+            <span className="hidden sm:inline">Sign out</span>
+          </Button>
+        </form>
+      </div>
     </div>
   )
 }

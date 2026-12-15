@@ -18,6 +18,8 @@ export type Pharmacy = {
   maxStaffDiscountPercent: number
   safetyStockFromRange: boolean // auto safety stock = forecast p90 − point over the lead time
   role: Role
+  organizationId: string | null // phase 15: the organization it belongs to; null = a single pharmacy
+  emailDigest: boolean // this member gets the daily email digest for this pharmacy
 }
 export type Me = {
   user: { id: string; email: string; fullName: string }

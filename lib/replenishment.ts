@@ -27,6 +27,21 @@ export type Suggestion = {
   stockNow: number // usable today
   usableStock: number // batches expiring after today + leadTimeDays: what's left when the order arrives
   onOrder: number // draft + sent purchase orders
+  incomingTransfers: number // phase 15: requested + shipped transfers into this pharmacy; count like an order
+  /** Phase 15: a sibling of the org that can spare stock, suggested before ordering. The order covers the rest. */
+  transfer: {
+    fromPharmacyId: string
+    fromPharmacyName: string
+    fromMedicineId: string
+    quantity: number
+    available: number // what they can spare
+    reason: "surplus" | "expiry_risk"
+    surplus: number // their stock above their own target
+    unitsAtRisk: number // their units likely to expire before they sell
+    theirStock: number
+    theirTarget: number
+    orderWithoutTransfer: number
+  } | null
   leadTimeDays: number // from the pre-selected supplier, else the medicine's own
   leadTimeSource: LeadTimeSource
   supplierId: string | null // pre-selected: the cheapest that arrives before the stockout

@@ -30,6 +30,8 @@ export type PurchaseOrderStatus = "draft" | "sent" | "received"
 export type PurchaseOrder = {
   id: string
   status: PurchaseOrderStatus
+  pharmacyId: string
+  organizationId: string | null // phase 15: set = group order (lines delivered to several pharmacies of the org)
   supplierId: string | null
   supplierName: string | null
   note: string | null
@@ -45,6 +47,8 @@ export type PurchaseOrderItem = {
   id: string
   medicineId: string
   medicineName: string
+  pharmacyId: string // where the line is delivered: the order's own pharmacy, or another one for a group order
+  pharmacyName: string
   quantity: number
   unitCost: number | string | null // the contract doesn't say; numeric columns elsewhere come back as strings (Batch.unitCost)
   receivedQuantity: number | null // the rest are set once the order is received

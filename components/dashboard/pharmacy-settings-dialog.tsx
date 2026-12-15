@@ -1,6 +1,6 @@
 "use client"
 
-import { updatePharmacy } from "@/app/actions"
+import { setEmailDigest, updatePharmacy } from "@/app/actions"
 import { FormDialog } from "@/components/form-dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -124,6 +124,30 @@ export function PharmacySettingsDialog({ pharmacy }: { pharmacy: Pharmacy }) {
           </>
         )
       }}
+    </FormDialog>
+  )
+}
+
+/** Any member (settings above are owner-only): opt in or out of the daily email digest for this pharmacy. */
+export function EmailDigestDialog({ pharmacy }: { pharmacy: Pharmacy }) {
+  return (
+    <FormDialog
+      trigger={pharmacy.emailDigest ? "Email digest: on" : "Email digest"}
+      triggerVariant="outline"
+      title="Daily email digest"
+      description={`One email a day after the nightly jobs (02:00), with ${pharmacy.name}'s critical alerts and the reorder suggestions waiting. No email on days with nothing to report.`}
+      submitLabel="Save"
+      action={setEmailDigest}
+    >
+      {() => (
+        <Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="emailDigest" defaultChecked={pharmacy.emailDigest} className="size-4" />
+            Send me the daily digest
+          </label>
+          <FieldDescription>Goes to the email address you sign in with. Only for you; other members choose for themselves.</FieldDescription>
+        </Field>
+      )}
     </FormDialog>
   )
 }

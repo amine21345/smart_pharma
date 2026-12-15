@@ -47,7 +47,7 @@ export type PriceChange = {
 }
 /** Per unit, tax excluded, against the latest batch cost. Null until both a price and a cost exist. */
 export type Margin = { unitPrice: number; unitCost: number; amount: number; percent: number | null }
-export type MovementType = "receive" | "sale" | "adjust" | "return" | "expire"
+export type MovementType = "receive" | "sale" | "adjust" | "return" | "expire" | "transfer" // transfer: - shipped to / + received from another pharmacy of the org
 export type MovementCategory = "expired" | "damaged" | "recalled" | "lost" | "count" | "other"
 export type Movement = {
   id: string

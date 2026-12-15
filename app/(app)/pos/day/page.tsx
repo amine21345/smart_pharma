@@ -1,7 +1,9 @@
+import { ChevronLeft } from "lucide-react"
 import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { Suspense } from "react"
+import { PageHeader } from "@/components/page-header"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -16,8 +18,9 @@ export const metadata: Metadata = { title: "Day report · SmartPharma" }
 export default function DayReportPage({ searchParams }: PageProps<"/pos/day">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Link href="/pos" className="text-sm text-muted-foreground hover:underline">
-        ← Point of sale
+      <Link href="/pos" className="-mb-2 inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ChevronLeft className="size-4" />
+        Point of sale
       </Link>
       <Suspense fallback={<Skeleton className="h-96 w-full" />}>
         <Report searchParams={searchParams} />
@@ -36,15 +39,18 @@ async function Report({ searchParams }: { searchParams: PageProps<"/pos/day">["s
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Day report · {day.date}</h1>
-        <Form action="/pos/day" className="flex items-end gap-2">
-          <Input type="date" name="date" defaultValue={day.date} aria-label="Day" />
-          <button type="submit" className={buttonVariants({ variant: "outline" })}>
-            Show
-          </button>
-        </Form>
-      </div>
+      <PageHeader
+        title={`Day report · ${day.date}`}
+        description="Sales, returns and cash per till for one day."
+        actions={
+          <Form action="/pos/day" className="flex items-end gap-2">
+            <Input type="date" name="date" defaultValue={day.date} aria-label="Day" />
+            <button type="submit" className={buttonVariants({ variant: "outline" })}>
+              Show
+            </button>
+          </Form>
+        }
+      />
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card>

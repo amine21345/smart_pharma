@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { CalendarClock, ChartColumn, type LucideIcon, PackageX, Pill, ShoppingCart, TrendingDown, Wallet } from "lucide-react"
+import { CalendarClock, ChartColumn, CircleCheck, PackageX, Pill, ShoppingCart, TrendingDown, Wallet } from "lucide-react"
 import Link from "next/link"
 import { connection } from "next/server"
 import { Suspense } from "react"
@@ -8,10 +8,13 @@ import { ActionButton } from "@/components/action-button"
 import { ResolveAnomalyDialog } from "@/components/dashboard/anomaly-dialog"
 import { MovementsChart, TopSellersChart } from "@/components/dashboard/charts"
 import { JobRunsCard } from "@/components/dashboard/job-runs-card"
-import { PharmacySettingsDialog } from "@/components/dashboard/pharmacy-settings-dialog"
+import { EmailDigestDialog, PharmacySettingsDialog } from "@/components/dashboard/pharmacy-settings-dialog"
+import { StatCard, StatCardSkeleton } from "@/components/dashboard/stat-card"
 import { StatusBadges } from "@/components/inventory/status-badges"
+import { PageHeader } from "@/components/page-header"
 import { SalesChart } from "@/components/sales/sales-chart"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ANOMALY_LABELS, getAnomalies } from "@/lib/anomalies"
 import { getCurrentPharmacy } from "@/lib/auth"
@@ -24,33 +27,50 @@ export const metadata: Metadata = { title: "Dashboard · SmartPharma" }
 const DAYS = 30
 const MAX_ALERTS = 10
 
+const CardSkeleton = ({ className = "h-80" }: { className?: string }) => <Skeleton className={`w-full rounded-xl ${className}`} />
+
 export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Suspense fallback={<Skeleton className="h-14 w-full" />}>
+      <Suspense fallback={<Skeleton className="h-14 w-full max-w-lg" />}>
         <Header />
       </Suspense>
-      <Suspense fallback={<Skeleton className="h-52 w-full" />}>
+      <Suspense
+        fallback={
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {Array.from({ length: 7 }, (_, i) => (
+              <StatCardSkeleton key={i} />
+            ))}
+          </div>
+        }
+      >
         <Stats />
       </Suspense>
-      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-        <WorthChecking />
-      </Suspense>
-      <Suspense fallback={null}>
-        <JobRunsCard />
-      </Suspense>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Suspense fallback={<Skeleton className="h-80 w-full" />}>
+      <div className="grid gap-6 *:min-w-0 xl:grid-cols-3">
+        <div className="xl:col-span-2">
+          <Suspense fallback={<CardSkeleton />}>
+            <DailySales />
+          </Suspense>
+        </div>
+        <Suspense fallback={<CardSkeleton />}>
           <Alerts />
         </Suspense>
-        <Suspense fallback={<Skeleton className="h-80 w-full" />}>
+      </div>
+      <div className="grid gap-6 *:min-w-0 lg:grid-cols-2">
+        <Suspense fallback={<CardSkeleton />}>
           <TopSellers />
         </Suspense>
-        <Suspense fallback={<Skeleton className="h-80 w-full" />}>
-          <DailySales />
-        </Suspense>
-        <Suspense fallback={<Skeleton className="h-80 w-full" />}>
+        <Suspense fallback={<CardSkeleton />}>
           <Movements />
+        </Suspense>
+      </div>
+      {/* Job runs are owner-only; alone, "Worth checking" takes the full width. */}
+      <div className="grid items-start gap-6 *:min-w-0 lg:grid-cols-2 lg:*:only:col-span-2">
+        <Suspense fallback={<CardSkeleton className="h-32" />}>
+          <WorthChecking />
+        </Suspense>
+        <Suspense fallback={null}>
+          <JobRunsCard />
         </Suspense>
       </div>
     </div>
@@ -60,16 +80,22 @@ export default function DashboardPage() {
 async function Header() {
   const pharmacy = await getCurrentPharmacy()
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <p className="text-muted-foreground">
+    <PageHeader
+      title="Dashboard"
+      description={
+        <>
           {pharmacy.name}
           {pharmacy.address && ` · ${pharmacy.address}`}
-        </p>
-      </div>
-      {pharmacy.role === "owner" && <PharmacySettingsDialog pharmacy={pharmacy} />}
-    </div>
+        </>
+      }
+      actions={
+        <>
+          {/* every member, staff included, can opt in to the digest */}
+          <EmailDigestDialog pharmacy={pharmacy} />
+          {pharmacy.role === "owner" && <PharmacySettingsDialog pharmacy={pharmacy} />}
+        </>
+      }
+    />
   )
 }
 
@@ -78,96 +104,50 @@ async function Stats() {
   const value = s.inventoryValue
   const sales = (p: { sales: number; units: number }) => `${formatQty(p.units)} units · ${p.sales} sale${p.sales === 1 ? "" : "s"}`
   return (
-    <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      <Stat icon={Pill} color="teal" label="Medicines" value={s.medicines} note={`${formatQty(s.unitsInStock)} units in stock`} href="/inventory" />
-      <Stat
-        icon={TrendingDown}
-        color="amber"
-        label="Low stock"
-        value={s.lowStock}
-        note="below their minimum"
-        alert={s.lowStock > 0}
-        href="/inventory?lowStock=true"
-      />
-      <Stat icon={PackageX} color="rose" label="Out of stock" value={s.outOfStock} note="no usable units left" alert={s.outOfStock > 0} />
-      <Stat
-        icon={CalendarClock}
-        color={s.expired ? "rose" : "amber"}
-        label="Expiring soon"
-        value={s.expiringSoon}
-        note={s.expired ? `batches within ${s.expiryWarningDays} days · ${s.expired} expired` : `batches within ${s.expiryWarningDays} days`}
-        alert={s.expired + s.expiringSoon > 0}
-      />
-      <Stat
-        icon={ShoppingCart}
-        color="sky"
-        label="Sales today"
-        value={formatMoney(s.salesToday.revenue, currency)}
-        note={sales(s.salesToday)}
-        href="/sales"
-      />
-      <Stat
-        icon={ChartColumn}
-        color="violet"
-        label="Sales, last 7 days"
-        value={formatMoney(s.salesLast7Days.revenue, currency)}
-        note={sales(s.salesLast7Days)}
-        href="/sales"
-      />
-      <Stat
-        icon={Wallet}
-        color="emerald"
-        label="Stock value"
-        value={formatMoney(value.value, currency)}
-        note={value.batchesWithoutCost ? `${value.batchesWithoutCost} batch${value.batchesWithoutCost === 1 ? "" : "es"} without a unit cost not counted` : "at unit cost"}
-      />
-    </dl>
+    <section aria-label="Key figures" className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard icon={Pill} label="Medicines" value={formatQty(s.medicines)} note={`${formatQty(s.unitsInStock)} units in stock`} href="/inventory" />
+        <StatCard
+          icon={TrendingDown}
+          label="Low stock"
+          value={formatQty(s.lowStock)}
+          note="below their minimum"
+          tone={s.lowStock > 0 ? "warning" : "default"}
+          href="/inventory?lowStock=true"
+        />
+        <StatCard
+          icon={PackageX}
+          label="Out of stock"
+          value={formatQty(s.outOfStock)}
+          note="no usable units left"
+          tone={s.outOfStock > 0 ? "destructive" : "default"}
+        />
+        <StatCard
+          icon={CalendarClock}
+          label="Expiring soon"
+          value={formatQty(s.expiringSoon)}
+          note={s.expired ? `batches within ${s.expiryWarningDays} days · ${s.expired} expired` : `batches within ${s.expiryWarningDays} days`}
+          tone={s.expired ? "destructive" : s.expiringSoon > 0 ? "warning" : "default"}
+        />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard icon={ShoppingCart} label="Sales today" value={formatMoney(s.salesToday.revenue, currency)} note={sales(s.salesToday)} href="/sales" />
+        <StatCard
+          icon={ChartColumn}
+          label="Sales, last 7 days"
+          value={formatMoney(s.salesLast7Days.revenue, currency)}
+          note={sales(s.salesLast7Days)}
+          href="/sales"
+        />
+        <StatCard
+          icon={Wallet}
+          label="Stock value"
+          value={formatMoney(value.value, currency)}
+          note={value.batchesWithoutCost ? `${value.batchesWithoutCost} batch${value.batchesWithoutCost === 1 ? "" : "es"} without a unit cost not counted` : "at unit cost"}
+        />
+      </div>
+    </section>
   )
-}
-
-// Icon tile colors; the number itself turns the same color only when it's an alert worth seeing.
-const COLORS = {
-  teal: "bg-teal-500/15 text-teal-700 dark:text-teal-300",
-  amber: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  rose: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-  sky: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-  violet: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  emerald: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-}
-
-function Stat({
-  icon: Icon,
-  color,
-  label,
-  value,
-  note,
-  alert,
-  href,
-}: {
-  icon: LucideIcon
-  color: keyof typeof COLORS
-  label: string
-  value: number | string // numbers are counts; money comes preformatted
-  note: string
-  alert?: boolean
-  href?: string
-}) {
-  const tile = COLORS[color]
-  const body = (
-    <Card size="sm" className={href && "h-full transition-colors hover:bg-muted/50"}>
-      <CardContent className="flex items-start gap-3">
-        <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${tile}`}>
-          <Icon className="size-5" />
-        </span>
-        <div className="min-w-0">
-          <dt className="text-sm text-muted-foreground">{label}</dt>
-          <dd className={`text-2xl font-semibold tabular-nums ${alert ? tile.split(" ").slice(1).join(" ") : ""}`}>{typeof value === "number" ? formatQty(value) : value}</dd>
-          <dd className="text-xs text-muted-foreground">{note}</dd>
-        </div>
-      </CardContent>
-    </Card>
-  )
-  return href ? <Link href={href}>{body}</Link> : body
 }
 
 function alertStatus(a: Alert): Status {
@@ -181,21 +161,35 @@ function alertStatus(a: Alert): Status {
 async function Alerts() {
   const alerts = await getAlerts()
   return (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <CardTitle>Alerts</CardTitle>
-        <CardDescription>{alerts.length ? `${alerts.length} need attention, most urgent first` : "Nothing needs attention."}</CardDescription>
+        <CardDescription>{alerts.length ? `${alerts.length} need attention, most urgent first` : "Stock, expiry and late orders"}</CardDescription>
       </CardHeader>
-      <CardContent>
-        {alerts.length > 0 && (
-          <ul className="flex flex-col gap-3 text-sm">
+      <CardContent className="flex-1">
+        {alerts.length === 0 ? (
+          <Empty className="p-6">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleCheck />
+              </EmptyMedia>
+              <EmptyTitle>All clear</EmptyTitle>
+              <EmptyDescription>Nothing is low, out of stock, expiring or late.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ul className="-my-2.5 divide-y text-sm">
             {alerts.slice(0, MAX_ALERTS).map((a) => (
-              <li key={`${a.type}-${a.orderId ?? ""}-${a.batchId ?? a.medicineId}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <StatusBadges statuses={[alertStatus(a)]} />
-                <Link href={`/inventory/${a.medicineId}`} className="font-medium underline-offset-4 hover:underline">
-                  {a.medicineName}
-                </Link>
-                <span className="text-muted-foreground">
+              <li key={`${a.type}-${a.orderId ?? ""}-${a.batchId ?? a.medicineId}`} className="flex flex-col gap-1 py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <Link href={`/inventory/${a.medicineId}`} className="min-w-0 truncate font-medium underline-offset-4 hover:underline">
+                    {a.medicineName}
+                  </Link>
+                  <span className="shrink-0">
+                    <StatusBadges statuses={[alertStatus(a)]} />
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {a.type === "late_order" ? (
                     <>
                       {formatQty(a.quantity ?? 0)} units on{" "}
@@ -215,7 +209,7 @@ async function Alerts() {
           </ul>
         )}
         {alerts.length > MAX_ALERTS && (
-          <p className="mt-3 text-sm text-muted-foreground">
+          <p className="mt-4 text-sm text-muted-foreground">
             and {alerts.length - MAX_ALERTS} more in <Link href="/inventory" className="underline underline-offset-4">Inventory</Link>
           </p>
         )}
@@ -243,9 +237,9 @@ async function WorthChecking() {
       </CardHeader>
       {open.length > 0 && (
         <CardContent>
-          <ul className="flex flex-col gap-3 text-sm">
+          <ul className="-my-3 divide-y text-sm">
             {open.slice(0, MAX_ALERTS).map((a) => (
-              <li key={a.id} className="flex flex-wrap items-start gap-x-2 gap-y-1">
+              <li key={a.id} className="flex flex-wrap items-start gap-x-2 gap-y-1 py-3">
                 <StatusBadges statuses={[{ label: ANOMALY_LABELS[a.type], tone: "amber" }]} />
                 {a.medicineId ? (
                   <Link href={`/inventory/${a.medicineId}`} className="font-medium underline-offset-4 hover:underline">
@@ -266,7 +260,7 @@ async function WorthChecking() {
               </li>
             ))}
           </ul>
-          {open.length > MAX_ALERTS && <p className="mt-3 text-sm text-muted-foreground">and {open.length - MAX_ALERTS} older ones</p>}
+          {open.length > MAX_ALERTS && <p className="mt-4 text-sm text-muted-foreground">and {open.length - MAX_ALERTS} older ones</p>}
         </CardContent>
       )}
     </Card>
@@ -282,7 +276,16 @@ async function TopSellers() {
         <CardDescription>Units sold, last {DAYS} days</CardDescription>
       </CardHeader>
       <CardContent>
-        {data.length ? <TopSellersChart data={data} /> : <p className="text-sm text-muted-foreground">No sales in the last {DAYS} days.</p>}
+        {data.length ? (
+          <TopSellersChart data={data} />
+        ) : (
+          <Empty className="h-72">
+            <EmptyHeader>
+              <EmptyTitle>No sales yet</EmptyTitle>
+              <EmptyDescription>Nothing was sold in the last {DAYS} days.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
       </CardContent>
     </Card>
   )
@@ -298,7 +301,7 @@ async function DailySales() {
   const now = today((await getCurrentPharmacy()).timezone)
   const sold = new Map((await salesSummary(undefined, "day", addDays(now, -DAYS + 1))).map((p) => [p.period, p.units]))
   return (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <CardTitle>Sales</CardTitle>
         <CardDescription>Units sold per day, last {DAYS} days (app and imported)</CardDescription>

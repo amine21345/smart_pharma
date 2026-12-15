@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { redirect } from "next/navigation"
 import { Suspense } from "react"
+import { PageHeader } from "@/components/page-header"
 import { AddMemberDialog, ChangeRoleDialog, RemoveMemberDialog } from "@/components/team/member-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -14,12 +15,20 @@ import { formatMoney, formatQty } from "@/lib/stock"
 
 export const metadata: Metadata = { title: "Team · SmartPharma" }
 
-type Member = { userId: string; email: string; fullName: string; role: "owner" | "pharmacist" | "staff"; since: string }
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("")
+
+type Member ={ userId: string; email: string; fullName: string; role: "owner" | "pharmacist" | "staff"; since: string }
 
 export default function TeamPage() {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <Team />
       </Suspense>
     </div>
@@ -40,23 +49,23 @@ async function Team() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Team</h1>
-          <p className="text-muted-foreground">
+      <PageHeader
+        title="Team"
+        description={
+          <>
             Who can work in {pharmacy.name}. Activity is for this month; see{" "}
-            <Link href="/reports?r=users" className="underline underline-offset-4">
+            <Link href="/reports?r=users" className="underline underline-offset-4 hover:text-foreground">
               Reports → People
             </Link>{" "}
             for other periods. Every change here is in the{" "}
-            <Link href="/audit" className="underline underline-offset-4">
+            <Link href="/audit" className="underline underline-offset-4 hover:text-foreground">
               audit trail
             </Link>
             .
-          </p>
-        </div>
-        <AddMemberDialog />
-      </div>
+          </>
+        }
+        actions={<AddMemberDialog />}
+      />
       <Table>
         <TableHeader>
           <TableRow>
@@ -76,14 +85,26 @@ async function Team() {
             return (
               <TableRow key={m.userId}>
                 <TableCell>
-                  <p className="font-medium">
-                    {m.fullName}
-                    {m.userId === user.id && <span className="text-muted-foreground"> (you)</span>}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{m.email}</p>
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground"
+                    >
+                      {initials(m.fullName)}
+                    </span>
+                    <div>
+                      <p className="font-medium">
+                        {m.fullName}
+                        {m.userId === user.id && <span className="font-normal text-muted-foreground"> (you)</span>}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{m.email}</p>
+                    </div>
+                  </div>
                 </TableCell>
                 <TableCell>
-                  <Badge variant={m.role === "owner" ? "default" : "secondary"}>{m.role}</Badge>
+                  <Badge variant={m.role === "owner" ? "secondary" : "neutral"} className="capitalize">
+                    {m.role}
+                  </Badge>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatQty(Number(a?.sales ?? 0))}</TableCell>
                 <TableCell className="text-right tabular-nums">{money(a?.revenue)}</TableCell>

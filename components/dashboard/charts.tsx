@@ -1,6 +1,6 @@
 "use client"
 
-import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts"
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import type { DailyMovement, TopSeller } from "@/lib/dashboard"
 import { compactQty } from "@/lib/stock"
@@ -25,11 +25,8 @@ export function TopSellersChart({ data }: { data: TopSeller[] }) {
           tickFormatter={(n: string) => (n.length > 15 ? `${n.slice(0, 14)}…` : n)}
         />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Bar dataKey="units" radius={4}>
-          {data.map((d, i) => (
-            <Cell key={d.medicineId} fill={`var(--chart-${(i % 5) + 1})`} />
-          ))}
-        </Bar>
+        {/* One colour: the bars rank a single measure; a rainbow would suggest categories. */}
+        <Bar dataKey="units" fill="var(--color-units)" radius={4} maxBarSize={20} />
       </BarChart>
     </ChartContainer>
   )

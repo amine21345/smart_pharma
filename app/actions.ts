@@ -162,3 +162,28 @@ export async function markAlertsSeen(keys: string[]) {
   })
   refresh()
 }
+
+/** Any member, for themselves: the daily email digest (critical alerts + suggestions waiting). */
+export async function setEmailDigest(_: DialogState, form: FormData): Promise<DialogState> {
+  await api(`/pharmacies/${(await getCurrentPharmacy()).id}/email-digest`, {
+    method: "PUT",
+    body: JSON.stringify({ emailDigest: form.get("emailDigest") === "on" }),
+  })
+  refresh()
+  return { ok: true }
+}
+
+/** Any member: the receipt as HTML to the typed address. The backend audits the send, not the address. */
+export async function emailReceipt(saleId: string, _: DialogState, form: FormData): Promise<DialogState> {
+  const values = { to: field(form, "to") }
+  try {
+    await api(`/pharmacies/${(await getCurrentPharmacy()).id}/sales/${saleId}/email`, {
+      method: "POST",
+      body: JSON.stringify(values),
+    })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    return { error: err.message, values }
+  }
+  return { ok: true }
+}

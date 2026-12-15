@@ -42,7 +42,7 @@ export function SalesChart({
                 <>
                   {groupBy === "week" ? `Week of ${shortDate(String(d))}` : shortDate(String(d))}
                   {marks?.[String(d)]?.map((reason) => (
-                    <p key={reason} className="max-w-72 font-normal text-amber-700 dark:text-amber-400">
+                    <p key={reason} className="max-w-72 font-normal text-warning-foreground">
                       {reason}
                     </p>
                   ))}
@@ -51,7 +51,7 @@ export function SalesChart({
             />
           }
         />
-        <Bar dataKey="units" fill="var(--color-units)" radius={3}>
+        <Bar dataKey="units" fill="var(--color-units)" radius={[3, 3, 0, 0]} maxBarSize={22}>
           {marks && data.map((d) => <Cell key={d.period} fill={marks[d.period] ? "var(--chart-4)" : "var(--color-units)"} />)}
         </Bar>
       </BarChart>

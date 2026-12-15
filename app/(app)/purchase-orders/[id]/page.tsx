@@ -10,6 +10,7 @@ import {
   RemoveItemDialog,
   SendOrderDialog,
 } from "@/components/purchase-orders/purchase-order-dialogs"
+import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -40,6 +41,11 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
   const draft = o.status === "draft"
   const received = o.status === "received"
   const canSend = pharmacy.role !== "staff" // the backend enforces this too
+  const group = !!o.organizationId
+  // Group order (phase 15): each line is delivered to its own pharmacy; say which in the receive dialogs
+  const receiveItems = group ? o.items.map((i) => ({ ...i, medicineName: `${i.medicineName} → ${i.pharmacyName}` })) : o.items
+  const split = new Map<string, number>()
+  for (const i of o.items) split.set(i.pharmacyName, (split.get(i.pharmacyName) ?? 0) + i.quantity)
 
   return (
     <>
@@ -47,6 +53,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-mono text-2xl font-semibold">Order #{o.id.slice(0, 8)}</h1>
           <OrderStatusBadge status={o.status} />
+          {group && <Badge variant="outline">Group order</Badge>}
           <div className="ml-auto flex gap-2">
             {draft && (
               <>
@@ -60,10 +67,10 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 <ReceiveDeliveryDialog
                   orderId={o.id}
                   // order items carry no barcode: scans and delivery files are matched on the medicine's GTIN
-                  items={await withGtin(o.items)}
+                  items={await withGtin(receiveItems)}
                   today={today(pharmacy.timezone)}
                 />
-                <ReceiveOrderDialog orderId={o.id} items={o.items} today={today(pharmacy.timezone)} />
+                <ReceiveOrderDialog orderId={o.id} items={receiveItems} today={today(pharmacy.timezone)} />
               </>
             )}
           </div>
@@ -77,6 +84,12 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
           {o.status !== "draft" && <Stat label={o.late ? "Expected (late)" : "Expected"} value={when(o.expectedAt)} />}
           <Stat label="Received" value={when(o.receivedAt)} />
         </dl>
+        {group && (
+          <p className="text-sm text-muted-foreground">
+            Delivery split: {[...split].map(([name, units]) => `${name} ${formatQty(units)} units`).join(" · ")}. Receiving puts each line into its own
+            pharmacy’s stock.
+          </p>
+        )}
       </div>
 
       <Card>
@@ -91,6 +104,7 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
               <TableHeader>
                 <TableRow>
                   <TableHead>Medicine</TableHead>
+                  {group && <TableHead>Deliver to</TableHead>}
                   <TableHead className="text-right">Ordered</TableHead>
                   <TableHead className="text-right">Unit cost</TableHead>
                   {received && (
@@ -111,10 +125,15 @@ async function OrderDetail({ params }: { params: PageProps<"/purchase-orders/[id
                 {o.items.map((i) => (
                   <TableRow key={i.id}>
                     <TableCell>
-                      <Link href={`/inventory/${i.medicineId}`} className="font-medium underline-offset-4 hover:underline">
-                        {i.medicineName}
-                      </Link>
+                      {i.pharmacyId === pharmacy.id ? (
+                        <Link href={`/inventory/${i.medicineId}`} className="font-medium underline-offset-4 hover:underline">
+                          {i.medicineName}
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{i.medicineName}</span> // another pharmacy's medicine: no page here
+                      )}
                     </TableCell>
+                    {group && <TableCell>{i.pharmacyName}</TableCell>}
                     <TableCell className="text-right tabular-nums">{formatQty(i.quantity)}</TableCell>
                     <TableCell className="text-right tabular-nums">{i.unitCost ?? "—"}</TableCell>
                     {received && (

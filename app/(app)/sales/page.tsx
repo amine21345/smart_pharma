@@ -1,10 +1,13 @@
+import { Receipt } from "lucide-react"
 import type { Metadata } from "next"
 import Form from "next/form"
 import Link from "next/link"
 import { Suspense } from "react"
+import { PageHeader } from "@/components/page-header"
 import { ImportSalesDialog, NewSaleDialog, ReturnSaleDialog, VoidSaleDialog } from "@/components/sales/sales-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,13 +23,16 @@ export const metadata: Metadata = { title: "Sales · SmartPharma" }
 export default function SalesPage({ searchParams }: PageProps<"/sales">) {
   return (
     <div className="flex flex-col gap-6 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Sales</h1>
-        <Suspense fallback={<Skeleton className="h-9 w-48" />}>
-          <Actions />
-        </Suspense>
-      </div>
-      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <PageHeader
+        title="Sales"
+        description="Every sale taken at the counter or imported from past records, newest first."
+        actions={
+          <Suspense fallback={<Skeleton className="h-9 w-48" />}>
+            <Actions />
+          </Suspense>
+        }
+      />
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
         <History searchParams={searchParams} />
       </Suspense>
     </div>
@@ -61,7 +67,7 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
 
   return (
     <div className="flex flex-col gap-4">
-      <Form action="/sales" className="flex flex-wrap items-end gap-3">
+      <Form action="/sales" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3 shadow-xs">
         <label className="flex flex-col gap-1 text-sm">
           From
           <Input type="date" name="from" defaultValue={from} />
@@ -81,14 +87,21 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
         <button type="submit" className={buttonVariants({ variant: "outline" })}>
           Filter
         </button>
+        <p className="ml-auto self-center text-sm text-muted-foreground tabular-nums">{total.toLocaleString("en-US")} sales</p>
       </Form>
 
-      <p className="text-sm text-muted-foreground">{total.toLocaleString("en-US")} sales</p>
-
       {items.length === 0 ? (
-        <p className="py-12 text-center text-muted-foreground">
-          {from || to || source ? "No sales match these filters." : "No sales yet. Use “New sale” or import past sales."}
-        </p>
+        <Empty className="border bg-card">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Receipt />
+            </EmptyMedia>
+            <EmptyTitle>{from || to || source ? "No matching sales" : "No sales yet"}</EmptyTitle>
+            <EmptyDescription>
+              {from || to || source ? "No sales match these filters." : "Use “New sale” or import past sales."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <Table>
           <TableHeader>
@@ -119,7 +132,7 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
                 </TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums">{dateTime.format(new Date(s.soldAt))}</TableCell>
                 <TableCell>
-                  <Badge variant={s.source === "app" ? "secondary" : "outline"}>{s.source === "app" ? "App" : "Imported"}</Badge>
+                  <Badge variant={s.source === "app" ? "secondary" : "neutral"}>{s.source === "app" ? "App" : "Imported"}</Badge>
                 </TableCell>
                 <TableCell className="max-w-md whitespace-normal">
                   <ItemsSummary items={s.items} />
@@ -129,7 +142,7 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
                   {formatMoney(s.total ?? importedTotal(s.items), pharmacy.currency)}
                   {s.taxTotal ? <div className="text-xs text-muted-foreground">tax {formatMoney(s.taxTotal, pharmacy.currency)}</div> : null}
                   {s.returns.length > 0 && (
-                    <div className="text-xs text-amber-700 dark:text-amber-400">
+                    <div className="text-xs text-warning-foreground">
                       returned {formatMoney(s.returns.reduce((sum, r) => sum + r.refundAmount, 0), pharmacy.currency)}
                     </div>
                   )}
@@ -156,12 +169,20 @@ async function History({ searchParams }: { searchParams: PageProps<"/sales">["se
       )}
 
       {pages > 1 && (
-        <nav className="flex items-center justify-end gap-3 text-sm" aria-label="Pagination">
-          {page > 1 && <Link href={href(page - 1)}>← Previous</Link>}
-          <span className="text-muted-foreground">
+        <nav className="flex items-center justify-end gap-2 text-sm" aria-label="Pagination">
+          {page > 1 && (
+            <Link href={href(page - 1)} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Previous
+            </Link>
+          )}
+          <span className="px-1 text-muted-foreground tabular-nums">
             Page {page} of {pages.toLocaleString("en-US")}
           </span>
-          {page < pages && <Link href={href(page + 1)}>Next →</Link>}
+          {page < pages && (
+            <Link href={href(page + 1)} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Next
+            </Link>
+          )}
         </nav>
       )}
     </div>
