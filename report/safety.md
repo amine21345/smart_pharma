@@ -1,0 +1,9 @@
+# Safety note
+
+SmartPharma is decision support for pharmacy staff. It is not an automated ordering system and it is not a clinical tool.
+
+- **People review every suggestion.** Replenishment suggestions show all their inputs (forecast, usable stock, stock on order, lead time, safety stock) in the "Why?" row. Staff accept, adjust or dismiss each one. Accepting only creates a **draft** purchase order. Nothing is ordered automatically, and sending an order needs an owner or pharmacist.
+- **Forecasts are not medical decisions.** A forecast estimates how many units of a medicine will sell. It says nothing about whether a patient should receive a medicine, what dose to give, or whether there is a shortage of clinical importance. Prescriptions stay with pharmacists and doctors. The app stores only a prescription *reference*, never medical details.
+- **Forecasts can be wrong, and the app says how wrong.** Every forecast has a p10–p90 range. The Model page reports measured error against simple baselines. The 30-day range is known to be too narrow: on 2019 it covered 67.7 % of actual values, against a target of 80 % (see [ml.md](ml.md)). For that reason, "safety stock from range" is off by default. The model was trained on one pharmacy's category totals from 2014 to 2019, and on short histories the app falls back to a 7-day average and says so.
+- **Anomalies are prompts to check, never proof.** A "Worth checking" flag means only that a number is unusual compared with that medicine's own history or forecast. Holidays, a stockout, a bulk prescription or a data-entry slip can all cause one. It is never evidence of an error, theft or fraud by any person. Staff mark each flag as checked (with a note) or dismissed.
+- **Demo data is labelled.** Both demo pharmacies carry "(example data)" in their names. Their stock and expiry dates are generated, and the Kaggle prices are made up.
