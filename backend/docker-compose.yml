@@ -1,0 +1,59 @@
+# Dev:  docker compose up -d db   then  pnpm db:migrate && pnpm start:dev
+# Full: docker compose up --build
+# Local-only credentials. Use real secrets in production.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: smartpharma
+      POSTGRES_PASSWORD: smartpharma
+      POSTGRES_DB: smartpharma
+    ports:
+      - '127.0.0.1:5433:5432' # host 5433: a local Windows Postgres already uses 5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U smartpharma']
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://smartpharma:smartpharma@db:5432/smartpharma
+      ML_SERVICE_URL: http://ml:8000
+      SMTP_URL: smtp://mailpit:1025 # digest + emailed receipts land in Mailpit (http://127.0.0.1:8025)
+    ports:
+      - '3001:3001'
+    depends_on:
+      db:
+        condition: service_healthy
+      ml:
+        condition: service_started # forecasts degrade gracefully if ml is down
+
+  # Forecasting service. Models are gitignored: run `uv run python -m ml_service.train` in
+  # ../ml-service first so ../ml-service/artifacts exists. ML_API_KEY comes from backend/.env
+  # (compose reads it for ${...}); if it's unset, ml-service refuses every forecast (503).
+  ml:
+    build: ../ml-service
+    environment:
+      ML_API_KEY: ${ML_API_KEY:-}
+      ML_ARTIFACTS_DIR: /app/artifacts
+    volumes:
+      - ../ml-service/artifacts:/app/artifacts:ro
+    ports:
+      - '127.0.0.1:8000:8000' # dev only; stop a local `uvicorn --port 8000` first
+
+  # Local inbox for the daily digest and emailed receipts: set SMTP_URL=smtp://127.0.0.1:1025 in .env,
+  # then read mail at http://127.0.0.1:8025. Catches everything; nothing reaches a real address.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - '127.0.0.1:1025:1025' # SMTP
+      - '127.0.0.1:8025:8025' # web inbox
+
+volumes:
+  pgdata:

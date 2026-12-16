@@ -1,0 +1,2 @@
+ALTER TABLE "pharmacies" ADD COLUMN "expiry_warning_days" integer DEFAULT 60 NOT NULL;--> statement-breakpoint
+ALTER TABLE "pharmacies" ADD CONSTRAINT "pharmacies_expiry_warning_days_range" CHECK ("pharmacies"."expiry_warning_days" between 1 and 365);
