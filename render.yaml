@@ -1,0 +1,43 @@
+# Render Blueprint: backend + ml-service. Frontend is on Vercel, database on Neon.
+# Render dashboard -> New -> Blueprint -> pick this repo. It asks for the `sync: false` values.
+# Free plan sleeps after 15 min idle (~1 min cold start), so the 02:00 cron is off:
+# run jobs from the app instead (POST /api/pharmacies/:id/jobs/run).
+services:
+  - type: web
+    name: smartpharma-ml
+    runtime: docker
+    plan: free
+    dockerfilePath: ./ml-service/Dockerfile
+    dockerContext: ./ml-service
+    buildFilter:
+      paths: [ml-service/**]
+    healthCheckPath: /health
+    envVars:
+      - key: ML_API_KEY
+        generateValue: true
+
+  - type: web
+    name: smartpharma-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    buildFilter:
+      paths: [backend/**]
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL # Neon pooled connection string, ending in ?sslmode=require
+        sync: false
+      - key: FRONTEND_URL # https://<your-app>.vercel.app
+        sync: false
+      - key: ML_SERVICE_URL # https://smartpharma-ml.onrender.com (public URL: free services have no private network)
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ML_API_KEY
+        fromService:
+          type: web
+          name: smartpharma-ml
+          envVarKey: ML_API_KEY
+      - key: NIGHTLY_JOBS
+        value: 'off'

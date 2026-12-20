@@ -34,8 +34,8 @@ services:
       ml:
         condition: service_started # forecasts degrade gracefully if ml is down
 
-  # Forecasting service. Models are gitignored: run `uv run python -m ml_service.train` in
-  # ../ml-service first so ../ml-service/artifacts exists. ML_API_KEY comes from backend/.env
+  # Forecasting service. Models are committed in ../ml-service/artifacts (retrain with
+  # `uv run python -m ml_service.train`; the mount serves the fresh ones). ML_API_KEY comes from backend/.env
   # (compose reads it for ${...}); if it's unset, ml-service refuses every forecast (503).
   ml:
     build: ../ml-service

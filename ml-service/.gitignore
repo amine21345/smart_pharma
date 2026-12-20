@@ -3,5 +3,8 @@ __pycache__/
 .ipynb_checkpoints/
 data/*
 !data/.gitkeep
-artifacts/
+# Models + metadata are committed (tiny; the deployed image needs them). Evaluation CSVs stay local.
+artifacts/*
+!artifacts/model-h*.joblib
+!artifacts/metadata.json
 .env

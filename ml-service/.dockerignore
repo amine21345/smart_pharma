@@ -3,5 +3,5 @@ __pycache__
 .ipynb_checkpoints
 .pytest_cache
 data
-artifacts
+artifacts/*.csv
 .git
