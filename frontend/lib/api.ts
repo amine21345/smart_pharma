@@ -35,7 +35,7 @@ export async function api<T>(path: string, { auth = true, ...init }: RequestInit
     // NestJS errors look like { message: string | string[] } (arrays come from validation)
     const body = await res.json().catch(() => null)
     const message = body?.message
-    throw new ApiError(res.status, Array.isArray(message) ? message.join(", ") : (message ?? res.statusText), body)
+    throw new ApiError(res.status, Array.isArray(message) ? message.join(", ") : (message || res.statusText || `HTTP ${res.status}`), body)
   }
   if (res.status === 204) return undefined as T // dismiss, restore, deletes: no body
   return res.json() as Promise<T>
